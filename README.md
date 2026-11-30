@@ -232,14 +232,28 @@ picks or joins.
 | Provider | Paints |
 |---|---|
 | `openai` (GPT Image) | A room's Source from its brief's prompt, a Prop's or portrait's Source (`--prompt`), a Look's edit (`--look`), a Prop's state (`--state`), a portrait's emotion (`--emotion`), and the next `extend` piece (`--side`). |
-| `pixellab` | Sprites only: a character from text or from its own frames, a state (pose) of it, and clips moved by PixelLab's rig or by a character's render (`--motion rig\|skeleton`). Each is stored as a sheet for `frames`. |
+| `pixellab` | A Prop's or an icon's Source through a plain image call (`--model`, below), and a sprite: a character from text or from its own frames, a state (pose) of it, clips moved by PixelLab's rig or by a character's render (`--motion rig\|skeleton`), each stored as a sheet for `frames`, and an image of the figure (`--image`, which takes `--model` too). |
+
+PixelLab's plain image call has four models (`gen --model`). PixelLab charges in generations, and an estimate counts in
+them:
+
+| Model | For | Price |
+|---|---|---|
+| `generate-image-v2` (default) | Images and Props up to 256 px; `--reference` is its style image. | 10 generations a call, at any size and however many candidates (`-n`). |
+| `generate-ui-v2` | UI parts: panels, frames, buttons, bars, up to 512x512 (688x384 wide); `--reference` is its concept image. | By canvas: 10, 15 or 25 generations, at the size's aspect. |
+| `bitforge` | Small images and style-matched sprite crops, each side 16 to 200 px; `--reference` (a sprite's `--style`) is its style image, `--style-strength 0-100` (50 by default) how strongly it steers. `--target-palette` is a forced palette; no `--max-colours`. | 1 generation an image (measured 2026-11-29); `-n N` sends N requests. |
+| `pixflux` | Image-to-image from our own art: `--init <png>` (a crop of a painted room, say a yard gate) with the prompt the change (`"the gate swung open"`), so the result keeps the painting's pixels and palette. `--init-strength 1-999` is how much is kept (~500 barely moves, ~300 subtle, ~150 a real edit, ~50 composition only), `--text-guidance 1-20` how closely it follows the prompt. The init image must be exactly the canvas (leave out `--size` to take its own size); it is never padded or scaled. Each side 16 to 400 px, area 32x32 to 400x400, even sides (multiples of 4 above 150x150); a transparent background only up to 200x200, past it `--keep-background`. No `--reference`; `--target-palette` is a forced palette. | 1 generation an image; `-n N` sends N requests. |
 
 ```
 kiripix gen room.harbour -n 2                     # two candidates from the brief's prompt
 kiripix gen room.harbour --look door_shut --prompt "the door is shut"
 kiripix gen room.harbour --side east --prompt "the quay continues, with moored boats"
 kiripix gen sprite.pigeon --clip peck --motion rig --prompt "pecks at the ground"
+kiripix gen prop.yard_gate --provider pixellab --model pixflux --init crops/gate.png --init-strength 150 --prompt "the gate swung open"
 ```
+
+A sprite's state is estimated at 10 generations at a canvas up to 84 px, and a rig motion at 4 a direction (the rig 1, the
+motion 3): what the cost ledger was charged on 2026-11-29. PixelLab's charge, once it answers, is what the ledger counts.
 
 Spending is guarded in `[providers]` in `kiripix.toml`. Before it sends a call, `gen` states the estimate and the
 month's budget. It refuses a call that would go past `budget_usd_month`, `max_images_per_call` or `max_calls_per_day`.
@@ -334,7 +348,11 @@ kiripix import sprite.raccoon ~/pixellab/raccoon.zip      # a PNG sheet or a ZIP
 kiripix run sprite.raccoon
 ```
 
-`frames` cuts the sheets into clips and directions. A missing direction is an error and is never mirrored. `fit` puts
+`frames` cuts the sheets into clips and directions. A missing direction is an error and is never mirrored. A clip may
+have fewer directions than the sprite: a battle clip in four facings of an 8-direction sprite says so with its `clip`
+Decision, `kiripix decide sprite.raccoon frames --decision '{"decision": "clip", "data": {"name": "climb", "directions":
+["e", "s", "w", "n"]}}'` (`gen --clip <name> --directions e,s,w,n` records it). Every Stage then expects only those, and
+the export has no animation for the others. `fit` puts
 each frame on the target grid and finds the feet for the pivot. `palette`, `finish` (normals from height, or flat),
 `sheet` and `export` work as they do for a character. With PixelLab's key in `.env`, `kiripix gen sprite.<name>` paints
 the character and its clips straight into the sprite ([Generation](#generation)).
@@ -451,6 +469,7 @@ once. `status`, `run`, `check`, `export`, `queue` and `stats` take `--match <glo
 | Command | What it does |
 |---|---|
 | `kiripix new <kind> <name> [--view top\|side] [--base B] [--body B] [--from-parameters F]` | Create an Asset from its Kind's Recipe. A room needs `--view`, and other Kinds refuse it. A character can be made on a base, or from a parameter file for the Project's generator. A Wearable needs `--body`, and an NPC needs `--base`. |
+| `kiripix delete <asset>` | Delete an Asset: its folder and its pending calls (owner-only). Refused while another Asset names it (a base, a body, a Wearable) or it is a style reference. Its exported files stay in the game until `kiripix export <asset> --prune`; the cost ledger keeps its lines. |
 | `kiripix new npc <prefix> --base B --count N --seed S` / `--reroll` | Make a crowd of NPCs that pass the NPC Checks, or pick one NPC's choice again. |
 | `kiripix next <asset>` | The next Stage of an Asset and what it needs: a command to run, or an action only you can take. |
 | `kiripix run <asset> [STAGE] [--force [--from S]] [--rerun] [--cpu]` | Run stale and todo Stages in order. With `STAGE`, run only that Stage (its upstream must be done). `--force` re-runs `done` Stages too, and `--from` re-runs a Stage and everything after it. `run` never calls a Runner on its own: `--rerun` makes the Runner calls with no pinned result, which land in `needs-review`, and `--cpu` runs them on the CPU without the GPU lock. |
@@ -484,7 +503,7 @@ once. `status`, `run`, `check`, `export`, `queue` and `stats` take `--match <glo
 
 | Command | What it does |
 |---|---|
-| `kiripix gen <asset> [-n N] [--provider P] [--prompt T] [--look L \| --state S \| --emotion E \| --side S]` | Paint Variants through a Provider. States the estimate and the budget first, and refuses past a limit. For a sprite's options (`--clip`, `--motion`, `--from-frames`, `--render`, `--preview`), see `gen --help`. |
+| `kiripix gen <asset> [-n N] [--provider P] [--prompt T] [--look L \| --state S \| --emotion E \| --side S]` | Paint Variants through a Provider. States the estimate and the budget first, and refuses past a limit. A plain call's options (`--model generate-image-v2\|generate-ui-v2\|bitforge\|pixflux`, `--size`, `--seed`, `--target-palette`, `--style-strength`, `--init`, `--init-strength`, `--text-guidance`) and a sprite's (`--clip`, `--motion`, `--from-frames`, `--render`, `--preview`): see `gen --help`. |
 | `kiripix approve <id>` / `--list` | **Owner-only.** Send a pending call `gen` wrote, after checking the budget and inputs again; or list them. |
 | `kiripix reject <id>` | Delete a pending call without sending it. |
 | `kiripix cost [--month] [--since T]` | The spend on Providers from the cost ledger: by month and Provider, and this month's budget and what's left. |

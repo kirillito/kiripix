@@ -16,6 +16,10 @@ Output in `work/frames/`: `color/<clip>/<dir>/<NNN>.png` (RGBA, as the sheet has
      "duplicates": [{"clip": "idle", "direction": "s", "frame": 0, "sheet": "...", "source": "...", "other": "..."}]}
 
 A direction the sprite doesn't ask for is left out. Nothing is mirrored: a direction a clip lacks is `frames.direction_missing`.
+A clip may hold fewer directions than the sprite (ticket 0415): a `clip` Decision's `directions` (or `gen --clip --directions`,
+which records one) names them, the clip's entry carries them as `wanted` (in the compass order, only the sprite's), its frames
+in the other directions are left out, and every Stage down to `export` expects only those: the export has no
+`<clip>_<dir>` animation for the others.
 """
 
 from __future__ import annotations
@@ -112,13 +116,18 @@ CLIP = DecisionSpec(
                 "in a direction suffix), `fps` (default 8), `loop` (default true) and `stationary` (default: true when the clip "
                 "has one frame), which holds the clip to the sheet's pivot-drift Check, and `ticks` (optional: one duration per "
                 "frame in game ticks, 60 a second, as a Loop's; the clip's frame count must match, else clips.ticks_count; "
-                "`fps` stays what it says, and the game plays by `ticks` when they are there). Deciding a clip again under its "
+                "`fps` stays what it says, and the game plays by `ticks` when they are there), and `directions` (optional: the "
+                "clip's own directions when it has fewer than the sprite, such as [\"e\", \"s\", \"w\", \"n\"] for a "
+                "battle clip in four facings; frames to export expect only those, its frames in the others are left out, "
+                "none is mirrored, and the export has no animation for the others). Deciding a clip again under its "
                 "name changes it whole; `undo` brings the old one back.",
     entry_schema={
         "type": "object",
         "properties": {"name": _CLIP_NAME, "fps": {"type": "integer", "minimum": 1}, "loop": {"type": "boolean"},
                        "stationary": {"type": "boolean"},
-                       "ticks": {"type": "array", "items": {"type": "integer", "minimum": 1}, "minItems": 1}},
+                       "ticks": {"type": "array", "items": {"type": "integer", "minimum": 1}, "minItems": 1},
+                       "directions": {"type": "array", "items": {"enum": list(DIRECTIONS)}, "minItems": 1,
+                                      "uniqueItems": True}},
         "required": ["name"], "additionalProperties": False,
     },
 )
@@ -341,14 +350,21 @@ def run_frames(run: StageRun) -> None:
     clip_decisions = latest_by_name(run.decisions, CLIP.name, "name")
     atlas_clips: dict[str, Any] = dict(atlas[-1].data["clips"]) if atlas else {}  # the atlas's `loop` and `ticks`, under any `clip`
     clips: list[dict[str, Any]] = []
+    foreign: dict[str, list[str]] = {}
     for clip in sorted(found.found):
         said = {**(atlas_clips.get(clip) or {}), **(clip_decisions[clip].data if clip in clip_decisions else {})}
+        own = [d for d in wanted if d in said["directions"]] if "directions" in said else None
+        if "directions" in said and set(said["directions"]) - set(wanted):
+            foreign[clip] = [d for d in DIRECTIONS if d in said["directions"] and d not in wanted]
         by_direction = found.found[clip]
         one_frame = max(len(slot) for slot in by_direction.values()) == 1
         directions: dict[str, list[dict[str, Any]]] = {}
         for direction in DIRECTIONS:
             slot = by_direction.get(direction)
             if slot is None:
+                continue
+            if own is not None and direction not in own:
+                found.dropped += len(slot)  # a direction the clip doesn't ask for
                 continue
             listed = []
             for index, number in enumerate(sorted(slot)):
@@ -362,12 +378,17 @@ def run_frames(run: StageRun) -> None:
         clips.append({"name": clip, "fps": int(said.get("fps", DEFAULT_FPS)), "loop": bool(said.get("loop", True)),
                       "stationary": bool(said.get("stationary", one_frame)), "raw": found.raw[clip],
                       **({"ticks": [int(t) for t in said["ticks"]]} if "ticks" in said else {}),  # only a decided clip has them
+                      **({"wanted": own} if own is not None else {}),  # only a clip whose Decision names its directions
                       "directions": directions})
     document = {"schema_version": SCHEMA_VERSION, "directions": wanted, "sheets": list(sheets), "clips": clips,
                 "unplaced": unplaced, "duplicates": found.duplicates}
     (run.output_dir / FRAMES_FILE).write_text(json.dumps(document, indent=1) + "\n", encoding="utf-8")
     if found.dropped:
-        run.notes.append(f"left out {found.dropped} frames: directions the sprite doesn't ask for, or rotations an animation replaces")
+        run.notes.append(f"left out {found.dropped} frames: directions the sprite or its clip doesn't ask for, or rotations an "
+                         "animation replaces")
+    for clip, directions_out in foreign.items():
+        run.notes.append(f"the clip {clip}'s `directions` name {', '.join(directions_out)}, which the sprite doesn't ask for "
+                         f"({', '.join(wanted)}): left out")
     if found.left_out:
         run.notes.append(f"left out as the sheet Decision says: {', '.join(sorted(found.left_out))}")
 
@@ -393,16 +414,21 @@ def check_frames(run: StageRun) -> list[Finding]:
                 position=at(name),
                 owner_action=f"Rename it with a `sheet` Decision's `clips` (their name to ours) on {asset} frames; its names are "
                              f"{', '.join(clip['raw'])}."))
-        for direction in wanted:
+        own = clip.get("wanted")
+        for direction in own if own is not None else wanted:
             if direction not in present:
+                asks = (f"its `clip` Decision asks for {', '.join(own)}" if own is not None
+                        else f"the sprite asks for {', '.join(wanted)}")
                 findings.append(Finding(
                     code="frames.direction_missing",
-                    message=f"the clip {name} has no frames for direction {direction} (the sprite asks for "
-                            f"{', '.join(wanted)}); a direction is never mirrored",
+                    message=f"the clip {name} has no frames for direction {direction} ({asks}); a direction is never "
+                            "mirrored",
                     position=at(f"{name}/{direction}"),
                     owner_action=f"Import the {direction} frames of {name} (kiripix import {asset} <file> --role sheet, then "
-                                 f"a `sheet` Decision for a PNG), or ask for fewer directions: kiripix set {asset} frames "
-                                 "directions=<8, 4 or 1>."))
+                                 f"a `sheet` Decision for a PNG), or say which directions the clip has: kiripix decide {asset} "
+                                 "frames --decision '{\"decision\": \"clip\", \"data\": {\"name\": \"" + name
+                                 + "\", \"directions\": [\"e\", \"s\", \"w\", \"n\"]}}' (the sprite's own: kiripix set "
+                                 f"{asset} frames directions=<8, 4 or 1>)."))
         counts = {d: len(listed) for d, listed in present.items()}
         ticks = clip.get("ticks")
         if ticks is not None and any(n != len(ticks) for n in counts.values()):

@@ -8,6 +8,11 @@ billed it. Months and days are UTC.
 Version 2 (ticket 0388) adds `generations` (what a Provider that charges in generations charged, as charged) and `operation`
 (the endpoint of a job of an operation: a sprite's character, state or motion; one line per job sent). A version-1 line reads
 with both null, in memory; nothing rewrites the file.
+
+PixelLab's plan (ticket 0411; the Owner, 2026-11-28): with `[providers] pixellab_generations_month` set, a PixelLab line from
+`pixellab_plan_since` on that has `generations` is on the plan: it counts against the month's generations and not in the USD
+spend that `budget_usd_month` caps. Every other line (OpenAI's, PixelLab's before the plan, one PixelLab charged in USD) counts
+in USD, as before.
 """
 
 from __future__ import annotations
@@ -22,8 +27,10 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from kiripix.core import atomic
 from kiripix.core.errors import fail
 from kiripix.core.project import Project
+from kiripix.core.settings import Providers
 
 LEDGER_FILE = "cost.jsonl"
+PLAN_PROVIDER = "pixellab"  # the Provider `[providers] pixellab_generations_month` is the plan of
 SCHEMA_VERSION = 2
 CENTS = 6  # decimal places a sum is rounded to before it is compared with the cap: a call that fits exactly is sent
 
@@ -104,8 +111,30 @@ def month_of(time: str) -> str:
     return time[:7]
 
 
+def plan_covers(settings: Providers, provider: str, time: str) -> bool:
+    """Whether a call of `provider` at `time` (ISO 8601, UTC) is paid by PixelLab's plan, not in USD."""
+    if provider != PLAN_PROVIDER or settings.pixellab_generations_month is None:
+        return False
+    return settings.pixellab_plan_since is None or time[:10] >= settings.pixellab_plan_since
+
+
+def on_plan(settings: Providers, line: LedgerLine) -> bool:
+    """A line counted in the plan's generations: a plan call that was charged (or estimated) in generations."""
+    return line.generations is not None and plan_covers(settings, line.provider, line.time)
+
+
 def spent_in_month(project: Project, month: str) -> float:
-    return round(sum(line.usd for line in read(project) if month_of(line.time) == month), CENTS)
+    """The month's USD spend that `budget_usd_month` caps: every line but the plan's."""
+    settings = project.settings.providers
+    return round(sum(line.usd for line in read(project) if month_of(line.time) == month and not on_plan(settings, line)),
+                 CENTS)
+
+
+def plan_generations_in_month(project: Project, month: str) -> float:
+    """The plan's generations used in the month (UTC)."""
+    settings = project.settings.providers
+    return round(sum(line.generations or 0.0 for line in read(project)
+                     if month_of(line.time) == month and on_plan(settings, line)), CENTS)
 
 
 class MonthSpend(BaseModel):

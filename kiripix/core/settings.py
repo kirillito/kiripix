@@ -239,10 +239,22 @@ class ProviderChoice(_Strict):
 
 class Providers(_Strict):
     """`[providers]`: which Provider `gen` uses, the month's budget, how calls are approved and the limits besides the
-    budget (tickets 0378, 0379, 0381)."""
+    budget (tickets 0378, 0379, 0381); PixelLab's plan (ticket 0411)."""
 
     default: str = "import"
-    budget_usd_month: float = Field(20, ge=0)
+    budget_usd_month: float = Field(20, ge=0, description="The month's cap in USD (UTC). With PixelLab's plan set, it covers "
+                                                          "the other Providers only (the Owner, 2026-11-28).")
+    pixellab_generations_month: float | None = Field(
+        None, ge=0, description="PixelLab's plan: the generations it gives a month (UTC). Set, PixelLab calls from "
+                                "`pixellab_plan_since` on count against it and not against budget_usd_month; unset, PixelLab "
+                                "is paid from credits and counts in budget_usd_month.")
+    pixellab_plan_since: str | None = Field(
+        None, description="The day PixelLab's plan began, YYYY-MM-DD (UTC). PixelLab's ledger lines before it were paid from "
+                          "credits: they count in budget_usd_month and use none of the generations. Unset: every line.")
+    empty_below: float = Field(
+        0.01, ge=0, le=1, description="A Provider's image with less than this share of its pixels opaque (alpha > 0) is "
+                                      "empty (ticket 0412): stored, marked so, warned about, and refused by `pick` without "
+                                      "--allow-empty. 0: only an image with no opaque pixel.")
     approve: Literal["each", "none"] = Field(
         "each", description="each: `gen` writes a pending call and the Owner sends it with `kiripix approve <id>`; none: "
                             "`gen` sends at once.")
@@ -250,6 +262,12 @@ class Providers(_Strict):
     max_calls_per_day: int = Field(20, ge=1, description="The most Provider calls sent in a UTC day, counted from the "
                                                          "cost ledger.")
     openai: ProviderChoice = Field(default_factory=ProviderChoice)
+
+    @model_validator(mode="after")
+    def _plan_since(self) -> Self:
+        if self.pixellab_plan_since is not None and re.fullmatch(r"\d{4}-\d{2}-\d{2}", self.pixellab_plan_since) is None:
+            raise ValueError(f"pixellab_plan_since '{self.pixellab_plan_since}' is not YYYY-MM-DD")
+        return self
 
 
 class CameraPreset(_Strict):
@@ -392,14 +410,14 @@ def _default_masks() -> dict[Literal["top", "side"], MaskSet]:
     return {"top": top, "side": side}
 
 
-PROJECT_SCHEMA_VERSION = 15
+PROJECT_SCHEMA_VERSION = 17
 ASSET_SCHEMA_VERSION = 2
 
 
 class ProjectSettings(_Strict):
     """`kiripix.toml`."""
 
-    schema_version: Literal[15] = 15
+    schema_version: Literal[17] = 17
     project: ProjectSection
     body: Body = Body()
     masks: dict[Literal["top", "side"], MaskSet] = Field(default_factory=_default_masks)
@@ -559,6 +577,18 @@ def _add_sound_section(document: dict[str, Any]) -> dict[str, Any]:
     return {**document, "schema_version": 15}
 
 
+def _add_pixellab_plan(document: dict[str, Any]) -> dict[str, Any]:
+    """Version 15 had no `[providers] pixellab_generations_month` or `pixellab_plan_since`; version 16 adds them (ticket 0411),
+    unset: PixelLab counts in budget_usd_month, as before (written nowhere: the defaults are read)."""
+    return {**document, "schema_version": 16}
+
+
+def _add_empty_below(document: dict[str, Any]) -> dict[str, Any]:
+    """Version 16 had no `[providers] empty_below`; version 17 adds it (ticket 0412), 0.01 when unset (written nowhere: the
+    default is read)."""
+    return {**document, "schema_version": 17}
+
+
 def _add_sprite_table(document: dict[str, Any]) -> dict[str, Any]:
     """Version 1 had `[sprite.pixellab]` with a character only; version 2 (ticket 0391) also holds `view` and `faces` and
     allows a table with no character. Nothing is added: the defaults are read (`view` high top-down, `faces` true)."""
@@ -569,7 +599,8 @@ PROJECT_MIGRATIONS: dict[int, Migration] = {
     0: _add_schema_version, 1: _add_character_section, 2: _add_camera_light, 3: _add_ramp_table,
     4: _add_extend_section, 5: _add_generators, 6: _add_clip_table, 7: _add_icon_section,
     8: _add_portrait_section, 9: _add_inbox_section, 10: _add_style_section, 11: _add_ramp_choices,
-    12: _add_extend_max_residual, 13: _add_provider_choices, 14: _add_sound_section}
+    12: _add_extend_max_residual, 13: _add_provider_choices, 14: _add_sound_section,
+    15: _add_pixellab_plan, 16: _add_empty_below}
 ASSET_MIGRATIONS: dict[int, Migration] = {0: _add_schema_version, 1: _add_sprite_table}
 
 

@@ -109,7 +109,7 @@ def test_a_clip_by_skeleton_is_one_pending_call_of_two_jobs_per_direction_and_ap
     assert [j["endpoint"] for j in pending["jobs"][:2]] == ["estimate-skeleton", "animate-with-skeleton-v3"]
     assert pending["jobs"][1]["needs"] == 0 and pending["jobs"][3]["needs"] == 2
     assert [j["direction"] for j in pending["jobs"]] == ["s", "s", "e", "e"]
-    assert pending["estimated_usd"] == round(sum(j["estimate_usd"] for j in pending["jobs"]), 6) == 0.042
+    assert pending["estimated_usd"] == round(sum(j["estimate_usd"] for j in pending["jobs"]), 6) == 0.1138  # animate-with-skeleton-v3: 3 generations a direction, as the ledger charged (ticket 0415)
     assert [i["role"] for i in pending["inputs"]] == ["frame", "frame"]
     animate = pending["jobs"][1]["params"]
     assert len(animate["keypoints"]) == 3 and animate["retarget"]["target"] == [16, 20]  # the render's, not yet moved
@@ -135,7 +135,7 @@ def test_a_clip_by_skeleton_is_one_pending_call_of_two_jobs_per_direction_and_ap
         f"animations/walk/{d}/frame_{n:03d}.png" for d in ("east", "south") for n in range(3))
     assert [line["operation"] for line in ledger(project)] == ["estimate-skeleton", "animate-with-skeleton-v3"] * 2
 
-    project.json("run", SPRITE, "frames", expect=2)  # w and n have no walk (0179), as a rig's clip
+    project.json("run", SPRITE, "frames")  # w and n have no walk, and the clip now asks only for s and e (0415)
 
 
 def test_a_skeleton_motion_sends_the_stored_view_with_the_animation_only(project: Kiripix) -> None:

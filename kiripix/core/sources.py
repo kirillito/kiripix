@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from kiripix.checks import Position
 from kiripix.core import atomic, changes, editing, journal, sheets
 from kiripix.core.assets import Asset
-from kiripix.core.errors import fail
+from kiripix.core.errors import ExitCode, fail
 from kiripix.core.graph import AssetGraph
 from kiripix.core.hashing import HashCache, hash_bytes
 from kiripix.core.images import read_as_png
@@ -136,7 +136,7 @@ def _model_suffix(asset: Asset, file: Path, shown: str) -> str:
 
 
 IMPORTED_FILE = "imported.jsonl"  # in the Asset folder, not `src/`: a Stage hashes `src/*`, and a name isn't an input
-IMPORTED_SCHEMA_VERSION = 3  # 2 (ticket 0388) adds `provider` and `call`; 3 (ticket 0395) a recording's `url`, `author`, `licence` and `at`; an older line reads with them null, in memory
+IMPORTED_SCHEMA_VERSION = 4  # 2 (ticket 0388) adds `provider` and `call`; 3 (ticket 0395) a recording's `url`, `author`, `licence` and `at`; 4 (ticket 0412) a generated image's `opaque` and `empty`; an older line reads with them null, in memory
 
 class ImportedName(BaseModel):
     """One line of `imported.jsonl`: the file name a stored file was imported with. The newest line for a file wins."""
@@ -151,6 +151,8 @@ class ImportedName(BaseModel):
     author: str | None = None
     licence: str | None = None
     at: str | None = None  # when the line was written (UTC): the newest line of a file wins, and the file is `merge=union`
+    opaque: float | None = None  # an image a Provider made (ticket 0412): the share of its pixels with alpha > 0
+    empty: bool | None = None  # True: under `[providers] empty_below` when stored; `pick` refuses it without --allow-empty
 
 
 def _relative(asset: Asset, path: Path) -> str:
@@ -172,7 +174,7 @@ def imported_names(asset: Asset) -> dict[str, str]:
         except ValidationError as error:
             raise fail("import.record_invalid", f"{asset.id}/{IMPORTED_FILE} line {number} is not valid: {error.errors()[0]['msg']}",
                        owner_action=f"Fix or remove line {number} of {IMPORTED_FILE} in {asset.id}.") from None
-        if entry.schema_version not in (1, 2, IMPORTED_SCHEMA_VERSION):
+        if entry.schema_version not in (1, 2, 3, IMPORTED_SCHEMA_VERSION):
             raise fail("import.record_invalid", f"{asset.id}/{IMPORTED_FILE} line {number} has schema_version "
                        f"{entry.schema_version}; this Kiripix reads {IMPORTED_SCHEMA_VERSION}",
                        owner_action="Update Kiripix.")
@@ -219,6 +221,41 @@ def import_generated_variant(asset: Asset, file: Path, shown: str, provider: str
         {"schema_version": IMPORTED_SCHEMA_VERSION, "file": _relative(asset, path), "imported_as": shown,
          "provider": provider, "call": call}])
     return name, path, created
+
+
+def record_generated(asset: Asset, path: Path, shown: str, provider: str, call: str, opaque: float, empty: bool) -> None:
+    """The `imported.jsonl` line of an image a Provider's call made (ticket 0412): the Provider, the call, its opaque share
+    and whether it is empty. It is the file's newest line, so it wins over the one its import wrote."""
+    atomic.append_jsonl_many(asset.dir / IMPORTED_FILE, [
+        {"schema_version": IMPORTED_SCHEMA_VERSION, "file": _relative(asset, path), "imported_as": shown,
+         "provider": provider, "call": call, "opaque": round(opaque, 6), "empty": empty}])
+
+
+def empty_variants(asset: Asset) -> dict[str, float]:
+    """The Variants (any folder: a Source's, a Look's, a state's, an emotion's) whose newest `imported.jsonl` line marks
+    them empty (ticket 0412): their name -> their opaque share."""
+    record = asset.dir / IMPORTED_FILE
+    if not record.is_file():
+        return {}
+    newest: dict[str, ImportedName] = {}
+    for line in record.read_text(encoding="utf-8").splitlines():
+        try:
+            entry = ImportedName.model_validate_json(line) if line.strip() else None
+        except ValidationError:
+            continue
+        if entry is not None:
+            newest[entry.file] = entry
+    return {Path(file).stem: entry.opaque or 0.0 for file, entry in newest.items() if entry.empty}
+
+
+def refuse_empty(asset: Asset, variant: str, again: str) -> None:
+    """`pick.variant_empty` for a Variant marked empty (ticket 0412), unless the Owner said `--allow-empty`."""
+    share = empty_variants(asset).get(variant)
+    if share is not None:
+        raise fail("pick.variant_empty", f"{asset.id}'s Variant {variant} is empty: {share:.1%} of its pixels are opaque "
+                   "(the Provider's call gave next to nothing)",
+                   owner_action=f"Look at it first; to pick it all the same: {again} --allow-empty",
+                   position=Position(asset=asset.id), exit_code=ExitCode.NEEDS_OWNER)
 
 
 def import_generated_sheet(asset: Asset, data: bytes, shown: str, provider: str | None, call: str | None) -> tuple[str, Path, bool]:

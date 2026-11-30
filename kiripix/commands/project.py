@@ -1,4 +1,4 @@
-"""The Project Commands: init, new, describe, status, next and run."""
+"""The Project Commands: init, new, delete, describe, status, next and run."""
 
 from functools import partial
 from pathlib import Path
@@ -13,7 +13,7 @@ from kiripix.commands.listing import FORGET_HELP, REFRESH_HELP, named_assets, pr
 from kiripix.commands.mask_table import MASKS_EXAMPLE, MaskRow, mask_rows
 from kiripix.commands.ramp_table import RAMPS_EXAMPLE, RampRow, ramp_row
 from kiripix.commands.registry import CliMeta, LockNeeds, command
-from kiripix.core import cancel, crowd, sources
+from kiripix.core import cancel, crowd, deleting, sources
 from kiripix.core.assets import create_asset, is_asset_id, list_assets, load_asset
 from kiripix.core.errors import KiripixError, fail
 from kiripix.core.graph import (
@@ -30,7 +30,7 @@ from kiripix.core.kinds import all_kinds, get_kind
 from kiripix.core.match import select
 from kiripix.core.project import Project, find_project, init_project
 from kiripix.core.queue import recall_state, what_next
-from kiripix.export import EXPORT_STAGE, export_command, export_pending, export_stamp
+from kiripix.export import EXPORT_STAGE, export_command, export_pending, export_stamp, exported_manifest
 from kiripix.recipes.base import BASE_PARAM, BODY_PARAM, CheckSpec, DecisionSpec, KindSpec, ParamSpec, StageInputs
 
 
@@ -212,6 +212,54 @@ def new(arguments: NewInput, context: Context) -> Outcome[NewData]:
         _, stored, _ = sources.import_file(asset, parameters, str(arguments.from_parameters), "parameters")
         created = [*created, project.relative(stored)]
     return Outcome(NewData(asset=asset.id, path=project.relative(asset.dir), created=created))
+
+
+# delete
+
+
+class DeleteInput(_Input):
+    asset: str = Field(description="The Asset ID, such as prop.bitforge_probe.")
+
+
+class DeleteData(BaseModel):
+    asset: str
+    folder: str = Field(description="The folder deleted, Project-relative.")
+    files: int = Field(description="How many files it held.")
+    rejected_calls: list[str] = Field(description="The Asset's pending Provider calls, deleted with it unsent.")
+    exported: str | None = Field(description="The Asset's Manifest in the game (res://), when it was exported: its files "
+                                             "stay there until `kiripix export <asset> --prune`. None: nothing in the game.")
+
+    def text(self) -> str:
+        calls = f", and {len(self.rejected_calls)} pending call(s)" if self.rejected_calls else ""
+        game = f"; its files are still in the game ({self.exported})" if self.exported else ""
+        return f"deleted {self.asset} ({self.folder}, {self.files} file(s){calls}){game}"
+
+
+@command(
+    "delete",
+    summary="Delete an Asset: its folder and its pending calls (owner-only). Refused while another Asset names it or it "
+            "is a style reference. Its exported files stay in the game until `export <asset> --prune`; the cost ledger "
+            "keeps its lines.",
+    input=DeleteInput,
+    output=DeleteData,
+    kind="owner-only",
+    mcp="owner-only",
+    cli=CliMeta(positional=("asset",)),
+    locks=LockNeeds(project=True, asset=lambda a: a.asset if is_asset_id(a.asset) else None),
+)
+def delete(arguments: DeleteInput, context: Context) -> Outcome[DeleteData]:
+    """Example: `kiripix delete prop.bitforge_probe`."""
+    project = find_project(context.cwd)
+    deleted = deleting.delete_asset(project, arguments.asset)
+    exported = exported_manifest(project, deleted.asset)
+    findings = list(deleted.findings)
+    if exported is not None:
+        findings.append(Finding(
+            code="asset.deleted_exported", severity="warning",
+            message=f"{deleted.asset} was exported: its files stay in the game until they are pruned ({exported})",
+            fix=f"kiripix export {deleted.asset} --prune", position=Position(asset=deleted.asset)))
+    return Outcome(DeleteData(asset=deleted.asset, folder=deleted.folder, files=deleted.files,
+                              rejected_calls=deleted.rejected_calls, exported=exported), findings)
 
 
 # describe

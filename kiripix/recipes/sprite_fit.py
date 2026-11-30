@@ -404,7 +404,9 @@ def run_sprite_fit(run: StageRun) -> None:
                 directions[direction] = frames
         entries.append({"name": clip["name"], "fps": int(clip["fps"]), "loop": bool(clip["loop"]),
                         "stationary": bool(clip["stationary"]), "root_motion": False,
-                        **({"ticks": [int(t) for t in clip["ticks"]]} if "ticks" in clip else {}), "directions": directions})
+                        **({"ticks": [int(t) for t in clip["ticks"]]} if "ticks" in clip else {}),
+                        **({"wanted": list(clip["wanted"])} if "wanted" in clip else {}),  # the clip's own directions (0415)
+                        "directions": directions})
     render = {"schema_version": RENDER_SCHEMA_VERSION, "kind": "sprite", "height": target,
               "frame": {"width": cell_width, "height": cell_height},
               "pivot": [float(cell_pivot[0]), float(cell_pivot[1])], "materials": [], "passes": ["color"],

@@ -61,7 +61,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from kiripix.checks import Position
-from kiripix.core import atomic, cancel, gen, gen_skeleton, journal, ledger, sheets, sources
+from kiripix.core import atomic, cancel, editing, gen, gen_skeleton, journal, ledger, sheets, sources
 from kiripix.core.assets import ASSET_FILE, HISTORY_FILE, Asset, is_asset_id, load_asset
 from kiripix.core.errors import ExitCode, KiripixError, fail
 from kiripix.core.gen import CALLS_DIR, CallInput, PendingCall, PlannedJob, Sent, Target
@@ -72,7 +72,7 @@ from kiripix.core.project import Project
 from kiripix.core.settings import DEFAULT_VIEW, VIEWS, PixelLabCharacter, SpriteSettings, save_settings
 from kiripix.providers import InputImage, OperationRequest, OperationResult, Provider, ProviderError, keypoints
 from kiripix.recipes.clips import NAME_PATTERN
-from kiripix.recipes.sprite_frames import FRAMES_FILE, SHEET, expected_directions, latest_by_name
+from kiripix.recipes.sprite_frames import CLIP, FRAMES_FILE, SHEET, expected_directions, latest_by_name
 from kiripix.recipes.sprite_names import METADATA, PIXELLAB_WORDS, place, snake_case
 
 KIND = "sprite"
@@ -209,12 +209,7 @@ def _refuse(code: str, message: str, fix: str) -> KiripixError:
     return fail(code, message, fix=fix)
 
 
-def _without(again: str, *flags: str) -> str:
-    """`again` with each named flag and its value taken out, every other flag kept (a fix replaces only the faulty one). A
-    value is a word or a JSON string (`--prompt "..."`); a flag with no value (`--from-frames`) goes alone."""
-    for flag in flags:
-        again = re.sub(rf' {re.escape(flag)}(?= |$)(?: (?!--)(?:"(?:[^"\\]|\\.)*"|\S+))?', "", again)
-    return again
+_without = gen._without
 
 
 def _new_name(held: set[str], name: str) -> str:
@@ -231,7 +226,8 @@ def plan(project: Project, asset: Asset, *, provider_name: str | None, prompt: s
          frames: int | None, directions: str | None, count: int, look: str | None, emotion: str | None,
          side: str | None, references: list[Path], render: str | None, render_clip: str | None,
          again: str, image: bool = False, style: str | None = None, view: str | None = None,
-         to_clip: str | None = None, cwd: Path | None = None) -> PendingCall:
+         to_clip: str | None = None, cwd: Path | None = None, model: str | None = None,
+         style_strength: int | None = None) -> PendingCall:
     """The sprite call `gen` would send, checked against every flag and limit. Writes nothing."""
     base = f"kiripix gen {asset.id}"
     unfit = [name for name, value in (("--look", look), ("--emotion", emotion), ("--side", side)) if value]
@@ -250,6 +246,9 @@ def plan(project: Project, asset: Asset, *, provider_name: str | None, prompt: s
                       "sprite's frames as drawn", f"{base} --from-frames")
     if style and not image:
         raise _refuse("gen.flag_unsupported", "--style is the style image of --image", _without(again, "--style"))
+    if (model or style_strength is not None) and not image:
+        raise _refuse("gen.flag_unsupported", "--model and --style-strength are for --image, the plain image call: a "
+                      "character, state or motion has its own endpoints", _without(again, "--model", "--style-strength"))
     if view is not None and (image or state or clip):
         raise _refuse("gen.flag_unsupported", "--view is the camera of a character, set when it is made (--prompt or "
                       "--from-frames) and sent by every later state and motion; PixelLab's image call has no view",
@@ -317,7 +316,8 @@ def plan(project: Project, asset: Asset, *, provider_name: str | None, prompt: s
     gen.key_for(project, provider)
     if image:
         assert prompt is not None
-        return _plan_image(project, asset, provider, prompt, style, canvas, count, cwd or project.root, again)
+        return _plan_image(project, asset, provider, prompt, style, canvas, count, cwd or project.root, again, model,
+                           style_strength)
     graph = AssetGraph(project, asset, HashCache(project.state_dir))
     wanted = expected_directions(graph.params(graph.spec("frames")))
     n_directions = 8 if len(wanted) == 8 else 4
@@ -406,11 +406,26 @@ def _plan_from_frames(project: Project, asset: Asset, graph: AssetGraph, provide
 
 
 def _plan_image(project: Project, asset: Asset, provider: Provider, prompt: str, style: str | None, canvas: int | None,
-                count: int, cwd: Path, again: str) -> PendingCall:
+                count: int, cwd: Path, again: str, chosen_model: str | None = None,
+                style_strength: int | None = None) -> PendingCall:
     """`--image` (ticket 0390): the Provider's plain image call, its style image a frame of another Asset or a PNG; the
-    candidates come back as the sprite's image Variants."""
+    candidates come back as the sprite's image Variants. `--model` names the Provider's model (ticket 0413: bitforge for a
+    small, style-matched crop); a `--canvas` the model can't take is refused, not fitted."""
     inputs: list[CallInput] = []
     edge = canvas or IMAGE_CANVAS
+    model, quality, _ = gen._choice(project, provider)
+    if chosen_model:
+        if provider.models and chosen_model not in provider.models:
+            raise fail("provider.model_unknown", f"the {provider.id} Provider has no model '{chosen_model}': "
+                       f"{', '.join(provider.models)}", fix=f"{_without(again, '--model')} --model {provider.models[0]}")
+        model = chosen_model
+    if canvas is not None and (refusal := provider.size_refusal(model, (canvas, canvas))):
+        fitted = provider.fit_size(model, (canvas, canvas))
+        raise fail("provider.size_unsupported", refusal, fix=f"{_without(again, '--canvas')} --canvas {min(fitted)}")
+    gen.check_style_strength(provider, model, style_strength, bool(style), "--style", again)
+    if style and not provider.takes_references(model):
+        raise fail("gen.reference_unsupported", f"{provider.id}'s {model} takes no style image (--style)",
+                   fix=_without(again, "--style"))
     if style:
         path = _style_path(project, style, cwd, again)
         width, height = _size(path, project.relative(path))
@@ -418,15 +433,15 @@ def _plan_image(project: Project, asset: Asset, provider: Provider, prompt: str,
             raise fail("gen.style_too_large", f"the style image {project.relative(path)} is {width}x{height} px: PixelLab takes at "
                        f"most {CANVAS_RANGE[1]}", fix=_without(again, "--style"))
         inputs.append(gen._input(project, path, "reference"))
-    model, quality, _ = gen._choice(project, provider)
     size = provider.fit_size(model, (edge, edge))
     estimate = round(provider.estimate_usd(model, size, quality, count, len(inputs), len(prompt)), ledger.CENTS)
-    remaining = gen.check_limits(project, provider, count, len(inputs), estimate, again)
+    generations = provider.estimate_generations(model, size, quality, count, len(inputs), len(prompt))
+    left = gen.check_limits(project, provider, count, len(inputs), estimate, again, generations)
     return PendingCall(
         id=journal.new_ulid(), time=ledger.now().isoformat(timespec="seconds"), asset=asset.id, target="source",
         provider=provider.id, model=model, size=f"{size[0]}x{size[1]}", quality=quality, count=count, prompt=prompt,
-        inputs=inputs, estimated_usd=estimate, remaining_usd=remaining,
-        budget_usd_month=project.settings.providers.budget_usd_month, again=again)
+        inputs=inputs, estimated_usd=estimate, again=again, style_strength=style_strength,
+        **gen.plan_fields(project, provider, left, generations))
 
 
 def _style_path(project: Project, style: str, cwd: Path, again: str) -> Path:
@@ -625,13 +640,14 @@ def _call(project: Project, asset: Asset, provider: Provider, *, target: Target,
           jobs: list[PlannedJob], inputs: list[CallInput], count: int, model: str, again: str, state: str | None,
           params: dict[str, Any]) -> PendingCall:
     estimate = round(sum(job.estimate_usd for job in jobs), ledger.CENTS)
-    remaining = gen.check_limits(project, provider, 1, 0, estimate, again)  # one operation: one call, its images its jobs'
+    generations = provider.generations_for_usd(estimate)  # the operations are priced in USD: in generations at the dated rate
+    left = gen.check_limits(project, provider, 1, 0, estimate, again, generations)  # one operation: one call, its images its jobs'
     return PendingCall(
         id=journal.new_ulid(), time=ledger.now().isoformat(timespec="seconds"), asset=asset.id,
         target=target, state=state, provider=provider.id, model=model, size=size,
         quality=provider.default_quality, count=count, prompt=prompt, inputs=inputs, estimated_usd=estimate,
-        remaining_usd=remaining, budget_usd_month=project.settings.providers.budget_usd_month, again=again,
-        operation=operation, params=params, jobs=jobs)
+        again=again, operation=operation, params=params, jobs=jobs,
+        **gen.plan_fields(project, provider, left, generations))
 
 
 # sending
@@ -753,6 +769,22 @@ def _keep_answers(project: Project, call: PendingCall, done: list[tuple[int, Pla
         atomic.write_bytes(folder / f"{stem}.json", json.dumps(record, indent=2, default=str).encode("utf-8") + b"\n")
 
 
+def _record_clip_directions(project: Project, asset: Asset, clip: str, directions: list[str]) -> None:
+    """A clip made in fewer directions than the sprite asks for (`--clip ... --directions`, ticket 0415) gets a `clip`
+    Decision naming them, so `frames` down to `export` expect only those. The clip's latest Decision, if it has one, is
+    kept whole and only its `directions` set; nothing is recorded when the clip has every direction of the sprite."""
+    graph = AssetGraph(project, asset, HashCache(project.state_dir))
+    wanted = expected_directions(graph.params(graph.spec("frames")))
+    if not directions or set(wanted) <= set(directions):
+        return
+    latest = latest_by_name(graph.replay("frames").current, CLIP.name, "name").get(clip)
+    data = {**(latest.data if latest is not None else {}), "name": clip,
+            "directions": [d for d in wanted if d in directions]}
+    if latest is not None and latest.data == data:
+        return
+    editing.record_decision(project, asset, "frames", editing.DecisionDocument(decision=CLIP.name, data=data))
+
+
 def _store(project: Project, asset: Asset, call: PendingCall, provider: Provider,
            done: list[tuple[int, PlannedJob, OperationResult]]) -> _Stored:
     stored = _Stored()
@@ -771,6 +803,7 @@ def _store(project: Project, asset: Asset, call: PendingCall, provider: Provider
         if entries:
             name, path, _ = sources.import_generated_sheet(asset, _zip(entries), shown, provider.id, call.id)
             stored.sheet, stored.clips, stored.files = name, [clip], [project.relative(path)]
+            _record_clip_directions(project, asset, clip, list(call.params.get("directions") or []))
         return stored
     characters = [r for _, j, r in done if j.operation in ("create_character", "create_state")]
     if not characters:  # the rotations were made and charged, the character wasn't: only the answers are kept
@@ -844,6 +877,8 @@ def _line(project: Project, call: PendingCall, provider: Provider, job: PlannedJ
           generations: float | None, images: int, outcome: Literal["done", "failed", "cancelled"]) -> tuple[float, bool]:
     estimated = usd is None
     cost = round(job.estimate_usd if usd is None else usd, ledger.CENTS)
+    if estimated and generations is None and call.on_plan():  # a cancelled plan job counts its estimate in generations
+        generations = provider.generations_for_usd(job.estimate_usd)
     ledger.append(project, ledger.LedgerLine(
         time=ledger.now().isoformat(timespec="seconds"), call=call.id, asset=call.asset, provider=call.provider,
         model=job.endpoint, size=call.size, quality=call.quality, count=1, images=images, usd=cost, estimated=estimated,
@@ -912,6 +947,7 @@ def send(project: Project, asset: Asset, call: PendingCall, provider: Provider, 
         gen._history(asset, call, "failed", usd=total, estimated=estimated, message=error.findings[0].message)
         raise
     month = ledger.spent_in_month(project, ledger.now().strftime("%Y-%m"))
+    month_generations = gen.month_plan_generations(project, call)
     if stopped is not None:
         gen._history(asset, call, "cancelled", usd=total, estimated=True, jobs_sent=sent_jobs, sheet=stored.sheet)
         raise stopped
@@ -939,7 +975,7 @@ def send(project: Project, asset: Asset, call: PendingCall, provider: Provider, 
     nxt = (f"kiripix run {asset.id} frames" if stored.sheet
            else f'kiripix gen {asset.id} --state <name> --prompt "<the pose>"')
     return Sent(call=call.id, usd=total, estimated=estimated, usage={}, month_spent_usd=month, variants=[],
-                files=stored.files, generations=generations, jobs_sent=sent_jobs, sheet=stored.sheet, clips=stored.clips,
+                files=stored.files, generations=generations, month_generations=month_generations, jobs_sent=sent_jobs, sheet=stored.sheet, clips=stored.clips,
                 character_id=stored.character_id,
                 replaced_character_id=stored.replaced, next=nxt)
 

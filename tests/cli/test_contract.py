@@ -188,6 +188,7 @@ SAMPLES: dict[str, Callable[[Kiripix], list[str]]] = {
     "gen": lambda p: (_providers(p, "none"), ["gen", "prop.bench", "-n", "2", "--prompt", "a bench"])[1],
     "approve": lambda p: ["approve", _pending_call(p)],
     "reject": lambda p: ["reject", _pending_call(p)],
+    "delete": lambda p: (_pending_call(p), ["delete", "prop.bench"])[1],
     "cost": lambda p: (_spent(p), ["cost", "--month"])[1],
     "import": lambda p: (_character_files(p), ["import", "character.hero", "rigged.fbx", "--role", "clip-source"])[1],
     "thing-remove": lambda p: (_a_thing(p), ["thing-remove", "character.hero", "phone"])[1],

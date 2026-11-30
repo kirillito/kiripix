@@ -43,7 +43,15 @@ class ProviderRequest:
     `images` it is a generation; with images, an edit of the first, the rest references. An edited first image is already
     at `size` (core pads or shrinks it to the size sent, and maps each result back). `mask`: a PNG at `size` whose alpha is
     0 where the Provider paints and 255 where it keeps the first image (an `extend` canvas's kept strips). `input_fidelity`:
-    how closely the Provider keeps the input (`high`, `low`), None to leave it out."""
+    how closely the Provider keeps the input (`high`, `low`), None to leave it out. `seed`: the Provider's seed, None to leave it
+    out (only for a Provider that `takes_seed`). `palette`: the colours (`#rrggbb`) every pixel of every image must be one
+    of, `palette_name` its name and `max_colours` a cap on each image's colours (only for a Provider that `takes_palette`;
+    empty and None: left out). `keep_background`: turn off the Provider's own background removal (only for a Provider that
+    `removes_background`). `style_strength`: how strongly the style image (the first reference) steers the image, 0 to 100,
+    None for the Provider's own default (only for a model the Provider `takes_style_strength` of). `init_image`: the image
+    the model starts from (image-to-image, only for a model the Provider `takes_init` of), exactly `size`; `init_strength`
+    how much of it is kept, in the model's own units, None for its default. `text_guidance`: how closely the image follows
+    the prompt, None for the model's default (only for a model with `text_guidances`)."""
 
     prompt: str
     model: str
@@ -53,6 +61,15 @@ class ProviderRequest:
     images: tuple[InputImage, ...] = ()
     mask: bytes | None = None
     input_fidelity: str | None = None
+    seed: int | None = None
+    palette: tuple[str, ...] = ()
+    palette_name: str | None = None
+    max_colours: int | None = None
+    keep_background: bool = False
+    style_strength: int | None = None
+    init_image: InputImage | None = None
+    init_strength: int | None = None
+    text_guidance: float | None = None
 
 
 @dataclass(frozen=True)
@@ -115,6 +132,57 @@ class Provider(ABC):
     operations: tuple[str, ...] = ()  # names `operate` takes; empty: the plain `call` only (OpenAI)
     endpoints: dict[str, str] = {}  # an operation's name -> the Provider's own endpoint, for the ledger and the plan; else its name
     rerenders_kept_strip = False  # an edit repaints the whole canvas, kept strip too (GPT Image, ticket 0377)
+    models: tuple[str, ...] = ()  # the models `gen --model` may name; empty: any (the Owner's `[providers.<id>] model`)
+    takes_seed = False  # `gen --seed` is sent
+    takes_palette = False  # `gen --target-palette` is sent: every pixel one of its colours
+    usd_per_generation: float | None = None  # a Provider that charges in generations: the dated USD price of one
+    removes_background = False  # it removes the background by default; `gen --keep-background` turns that off (ticket 0412)
+
+    def estimate_generations(self, model: str, size: tuple[int, int], quality: str, count: int, images_in: int,
+                             prompt_chars: int) -> float | None:
+        """The price of a call in the Provider's generations, before it is sent; None for a Provider that doesn't charge in
+        them. By default the USD estimate at `usd_per_generation`."""
+        if self.usd_per_generation is None:
+            return None
+        return round(self.estimate_usd(model, size, quality, count, images_in, prompt_chars) / self.usd_per_generation, 2)
+
+    def generations_for_usd(self, usd: float) -> float | None:
+        """A USD estimate (an operation's) in the Provider's generations, at its dated rate; None when it has none."""
+        return None if self.usd_per_generation is None else round(usd / self.usd_per_generation, 2)
+
+    def palette_refusal(self, model: str, colours: list[str], max_colours: int | None) -> str | None:
+        """Why the model would refuse this target palette (`#rrggbb` colours, a cap on each image's), or None."""
+        return None
+
+    def takes_style_strength(self, model: str) -> bool:
+        """The model takes `ProviderRequest.style_strength` (`gen --style-strength`)."""
+        return False
+
+    def takes_init(self, model: str) -> bool:
+        """The model starts from an init image (`ProviderRequest.init_image`, `gen --init`)."""
+        return False
+
+    def init_strengths(self, model: str) -> tuple[int, int] | None:
+        """The range of `ProviderRequest.init_strength` the model takes (`gen --init-strength`), None for none."""
+        return None
+
+    def text_guidances(self, model: str) -> tuple[float, float] | None:
+        """The range of `ProviderRequest.text_guidance` the model takes (`gen --text-guidance`), None for none."""
+        return None
+
+    def takes_references(self, model: str) -> bool:
+        """The model takes a reference image (`gen --reference`: a style or concept image)."""
+        return True
+
+    def background_refusal(self, model: str, size: tuple[int, int]) -> str | None:
+        """Why the model can't remove the background at `size` (its `removes_background` is on unless `--keep-background`),
+        or None when it can."""
+        return None
+
+    def size_refusal(self, model: str, size: tuple[int, int]) -> str | None:
+        """Why the model can't take `size` (width, height) as asked, or None when it can. Core refuses an explicit size
+        the Provider can't take rather than fit it (`fit_size` fits only a size core chose)."""
+        return None
 
     def fidelities(self, model: str) -> tuple[str, ...]:
         """The `input_fidelity` values the model takes; none: it takes no such setting, and it is left out."""

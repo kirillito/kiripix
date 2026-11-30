@@ -255,11 +255,14 @@ script = "chargen/generate.py"
 library = ["chargen/library.toml", "chargen/bases", "chargen/parts"]
 
 [providers]                    # `kiripix gen` (M6; tickets 0379, 0378, 0381)
-default = "import"             # import | openai: the Provider `gen` uses; import paints nothing (`--provider` overrides it)
+default = "import"             # import | openai | pixellab: the Provider `gen` uses; import paints nothing (`--provider` overrides it)
 budget_usd_month = 20          # hard cap: `gen` refuses a call whose estimate would take the month's spend (UTC) past it
+pixellab_generations_month = 2000  # optional, PixelLab's plan (0411): its calls count against these, not budget_usd_month
+pixellab_plan_since = "2026-11-28" # optional: the plan's first day (UTC); PixelLab's lines before it count in USD
 approve = "each"               # each: `gen` writes a pending call for `kiripix approve <id>`; none: `gen` sends at once
 max_images_per_call = 4
 max_calls_per_day = 20         # UTC, counted from the cost ledger
+empty_below = 0.01             # an image under this share of opaque pixels is marked empty; `pick` refuses it (0412)
 
 [providers.openai]             # the Owner's choice; empty: the Provider's default
 model = "gpt-image-2.6-sunburst"
@@ -604,8 +607,8 @@ character's without `clips`: the body's clips, camera, cell and pivot are used, 
 on the body's, pixel for pixel. `render`'s input hash holds the input hashes of the body's `model`, `rig`, `clips` and
 `render` (the last one fixes the cell), so a change to any of them makes the Wearable stale through the Stage graph, and
 `status` names the body; a change to the body's `palette`, `finish` or `sheet` does not. A Wearable whose frames don't fit the body's cell is `wearable.outside_cell` (error, naming the frames; its
-fix is the body's `cell_margin`, a `render` parameter that keeps room round the poses). No Command removes or renames an Asset yet; when
-one does, it refuses a body that has Wearables (`wearables_of` lists them). `model` puts the Wearable's meshes on the body (turned and scaled by the body's own
+fix is the body's `cell_margin`, a `render` parameter that keeps room round the poses). `kiripix delete` (0414) refuses a body that has
+Wearables, naming them, as anything that renames an Asset must. `model` puts the Wearable's meshes on the body (turned and scaled by the body's own
 `model_root`, never by their own height); `rig` checks the Wearable's armature against the body's by bone name (the body's
 armature drives it); `render` is the body's render with the body as a holdout, so the Wearable holds only the pixels that show
 (its depth and normal passes are the body's, for the game to stack by depth), and records its render seconds. Each of the three
@@ -704,7 +707,7 @@ The PixelLab character is kept in `asset.toml`'s optional `[sprite.pixellab]` (`
 
 | Stage | What it does | Owner input | Checks |
 |---|---|---|---|
-| **frames** | Cuts the imported sheets (`import --role sheet`: a PNG, or a ZIP of PNGs with at most PixelLab's `metadata.json` at its top, which no frame is read from; stored whole in `src/sheets/`; or a Pixelbolt atlas, below) into `<clip>/<dir>/<NNN>` frames at source resolution. Parameter `directions`: `8` (`s sw w nw n ne e se`), `4` (`s w n e`, the default) or `1` (`s`). A ZIP is read by a naming rule (a direction word, PixelLab's `south`, `south-east`... or ours, in a folder or a file's name; a frame number; the clip is the folder above, snake_case; rotations are the clip of their PixelLab state, the folder above `rotations/`, or `idle` with none ([0385](../backlog/m6/0385-m6-sprite-zip-states-are-clips.md))). The rule is provisional until the trial on a real export ([0175](../backlog/m4/0175-m4-sprite-pixellab-export-trial.md)). A clip gets fps 8, loop on, and is stationary when it has one frame. | A `sheet` Decision (a PNG's file, clip, layout, directions and frame count; a ZIP's clip renames and the folders it leaves out, `leave_out`; an atlas's `cell`, `cells`, `plays` and `clips`, written by `import`), a `clip` Decision (fps, loop, stationary, `ticks`) | `frames.direction_missing` (error, never mirrored), `frames.frame_count`, `frames.unknown_direction`, `clips.bad_name`, `clips.duplicate_name` |
+| **frames** | Cuts the imported sheets (`import --role sheet`: a PNG, or a ZIP of PNGs with at most PixelLab's `metadata.json` at its top, which no frame is read from; stored whole in `src/sheets/`; or a Pixelbolt atlas, below) into `<clip>/<dir>/<NNN>` frames at source resolution. Parameter `directions`: `8` (`s sw w nw n ne e se`), `4` (`s w n e`, the default) or `1` (`s`). A ZIP is read by a naming rule (a direction word, PixelLab's `south`, `south-east`... or ours, in a folder or a file's name; a frame number; the clip is the folder above, snake_case; rotations are the clip of their PixelLab state, the folder above `rotations/`, or `idle` with none ([0385](../backlog/m6/0385-m6-sprite-zip-states-are-clips.md))). The rule is provisional until the trial on a real export ([0175](../backlog/m4/0175-m4-sprite-pixellab-export-trial.md)). A clip gets fps 8, loop on, and is stationary when it has one frame. | A `sheet` Decision (a PNG's file, clip, layout, directions and frame count; a ZIP's clip renames and the folders it leaves out, `leave_out`; an atlas's `cell`, `cells`, `plays` and `clips`, written by `import`), a `clip` Decision (fps, loop, stationary, `ticks`, and `directions` for a clip with fewer than the sprite, [0415](../backlog/m7/0415-m7-clip-directions-pixflux-and-measured-estimates.md): a battle clip in four facings of an 8-direction sprite; `gen --clip --directions` records them; `frames` leaves the clip's other directions out and every Stage down to `export` expects only those, so the export has no `<clip>_<dir>` animation for the others) | `frames.direction_missing` (error, against the clip's own directions when it names them; never mirrored), `frames.frame_count`, `frames.unknown_direction`, `clips.bad_name`, `clips.duplicate_name` |
 | **fit** | Per frame onto the target grid: `grid` (default: `detect_grid`; one scale for every frame) or `downscale` (one Grid for the Asset that brings the reference frame's figure to `height`, line-keeping, for AI images); `chroma` clears a flat background first; the alpha is binary by vote. Measures each frame's feet (`feet_point`), takes a pivot per direction (the median over its stationary frames, else all) at the ground point a body's would be, 0.08 of the figure's height above the feet (a 3D body's shoes below its pivot), the same in every direction, so sprites and bodies share a ground line (M5, [0318](../backlog/m5/0318-m5-sprite-pivot-at-the-ground-point.md); `fit.json`'s `ground`), and places every frame on one cell, the smallest that holds them around the pivot with 1 px to spare for the outline. `align_feet` places each stationary frame by its own feet. Writes `render.json` in the character's schema, with each frame's measured `feet`. | A `pivot` Decision (the pivot itself, no offset), only when the measured one is wrong | `fit.grid_differs`, `fit.alpha_partial`, `fit.height` (info), `fit.cell_grew` (info) |
 | **palette** | The character's. A sprite's parts are its colour regions (M5, [0319](../backlog/m5/0319-m5-sprite-palette-by-parts.md)): its colours over every frame grouped by OKLab hue (`hue_gap` degrees apart), the neutral ones one `grey` region, each named by hue (`orange`, `blue_2`) and listed in `palette.json`'s `regions`. `parts` names and joins them as a body's names materials (`skin=orange,top=grey`); each part gets a ramp of `shades` (default 4; the Project's ramp table's length when it has one, and every part must be a row of it, so `ramps-add` takes a sprite's parts too), mapped as a body's: nearest in its own ramp, a ramp with the table's colours by lightness order. (Lightness order onto a fitted ramp was tried on the worker and dropped: a fitted ramp keeps outlier colours, a button's yellow or a near-black, and lightness order pushes a whole class onto them.) With `parts`, the regions are written as the sprite's material pass. Regions in no part take `colors`. No `parts` builds as before. | `parts` | `palette.off_palette`, `palette.ramp_shared`, `palette.sprite_regions` (info, while there are no `parts`) |
 | **finish** | The character's; `normals` is `height` by default (a rounded height from the alpha, Sobel; `relief` mixes in lightness), or `flat`; `placement` is `edge`: the source's own dark edge is repainted in the Project's outline colour. `inner_lines` draws between the sprite's parts (M5, [0320](../backlog/m5/0320-m5-sprite-inner-lines-by-part.md)): a region in no part is one of its own, `line_skip` names parts, and with no depth the line is the lower pixel of a border (the right one, side by side); a sprite with no `parts` can't have them (`finish.inner_lines_without_parts`). | — | `normal.size_mismatch`, `palette.off_palette` |
@@ -917,7 +920,10 @@ over (principle 10).
 - **Conflicts with the game's edits:** a hash mismatch (someone saved the scene in the Godot editor) makes export
   refuse and name the file. `--force` backs it up to `.kiripix/backups/<timestamp>/` and overwrites it. An unmanaged
   file already at a target path needs `--adopt`, with the same backup. `--dry-run` lists the two cases separately.
-- **Deleting an asset:** no Command does this yet: it means removing the asset's folder. Its files stay in the game until
+- **Deleting an asset:** `kiripix delete <id>` (owner-only, ticket 0414) removes the asset's folder, in one rename out of
+  `assets/`, and its pending calls; the cost ledger keeps its lines. It refuses while another Asset's parameters name it
+  (a base, a body, a chosen Wearable: `asset.referenced`) or it is a style reference (`asset.style_reference`), and
+  warns when it was exported (`asset.deleted_exported`, fix `export <id> --prune`). Its files stay in the game until
   an explicit `export --prune`, under the same hash rule and backup. Alone, `--prune` prunes every deleted asset and
   exports nothing; with `--all` it exports, then prunes; with an ID it prunes that deleted asset, and refuses if the asset
   still exists. Pruning a file also removes its Godot `.import` sidecar (backed up with it, under `--force`), then any
@@ -984,7 +990,7 @@ edit is followed by a `run` of the Stage (ADR 0006).
 ### 10.3 Owner-only Commands
 
 `accept`, `palette-add`, `ramps-add`, `style-add` and `style-remove` (which choose what the Project's look is), `approve` (which spends the
-Project's money on a Provider call, ticket 0381), and any future Command that stands for the owner's own judgement, are **owner-only**. This is a guardrail
+Project's money on a Provider call, ticket 0381), `delete` (which throws an Asset's work away, ticket 0414), and any future Command that stands for the owner's own judgement, are **owner-only**. This is a guardrail
 against an agent accepting its own work by mistake, not security:
 - from the CLI, it refuses unless stdin is an interactive terminal (an agent's shell is not);
 - over REST, it requires the session token that `serve` gives the browser when it opens it;
@@ -1046,6 +1052,7 @@ kiripix clips copy <id> --from <character> [--clip c,...] [--replace]   copy ano
 kiripix gen <id> [-n N] [--provider x] [--prompt "..."] [--look l | --state s | --emotion e | --side east] [--reference png]   paint through a Provider (M6): a room's Source from its brief's prompt, a Prop's or portrait's Source, an edit of the picked Source as Look l, state s or emotion e, or the next `extend` piece from a fresh canvas (kept as candidates, joined by no one: `extend add` joins the one chosen, under 1.0 px for a Provider that re-renders the kept strip); each image a Variant, never picked; the estimate and the month's remaining budget on stderr and in `data` before the call; refused before sending past `max_images_per_call`, `max_calls_per_day` or the budget (`cost.budget_exceeded`, exit 3); with `approve = "each"` writes a pending call and exits 3 (`provider.approval_needed`); the only command that calls Providers
 kiripix approve <id> | --list               send a pending call (owner-only): its limits and budget checked again, refused if an input image changed (`provider.call_stale`); its Variants and ledger line stored as `gen` would, the pending call deleted (M6)
 kiripix reject <id>                         delete a pending call, sending nothing; not owner-only (M6)
+kiripix delete <asset>                      delete an Asset's folder and its pending calls (owner-only, M7); refused while another Asset names it or it is a style reference; its exported files stay in the game until `export <asset> --prune`
 kiripix pick <id> <variant> [--look l | --loop l --frame n]      record the chosen variant; --look picks Look l's edit, --loop --frame a Loop frame's edit (M4)
 kiripix check <id>|--all                    run checks (--all includes Project checks), list findings with positions; --all also lists each Asset `next` doesn't call done, with what `next` says (`unfinished`; not a finding, the exit code is the Checks')
 kiripix preview <id> [--stage s] [--overlay masks|walkable|reachable] [--region x,y,w,h] [--grid N]
@@ -1156,6 +1163,47 @@ finding), so the UI can ask for the rows in view first and the rest in chunks.
   as charged by a Provider that charges in them, and `operation`, the endpoint; `usd` prices generations at the Provider's
   dated rate), and the directions that came back are stored. `cost` shows generations beside USD per Provider, and each
   Provider's terms.
+  **PixelLab's plan** (ticket [0411](../backlog/m7/0411-m7-pixellab-ui-parts-and-plan-generations.md); the Owner, 2026-11-28):
+  with `[providers] pixellab_generations_month` set, a PixelLab call from `pixellab_plan_since` on is estimated and capped in
+  generations (`cost.generations_exceeded`, exit 3) and its ledger lines charged in generations leave the USD spend, so
+  `budget_usd_month` covers the other Providers (OpenAI). An operation's USD estimate counts in generations at the Provider's
+  dated rate. The pending call (schema version 3) carries `estimated_generations`, `remaining_generations` and
+  `generations_month`; `gen`, `approve` and `cost` show the month's generations used and left beside the USD.
+  **A plain image call's options** (0411): `--model` (the Provider's model for this call: PixelLab's `generate-image-v2`, the
+  default, or `generate-ui-v2`), `--size WxH` (refused, not fitted, when the model can't take it: `provider.size_unsupported`),
+  `--seed`, and `--target-palette` (`#rrggbb` colours, or a `.gpl`/`.hex` palette file) with `--max-colours`, for a Provider
+  that takes them (PixelLab: every pixel of every image is one of the colours; else `gen.seed_unsupported`,
+  `gen.palette_unsupported`). **`generate-ui-v2`** paints UI parts (panels, frames, buttons, bars) for a Prop: `--reference` is
+  its concept image; sizes from 16 px to its aspect's max (512x512, 688x384 16:9, 600x448 4:3, 632x424 3:2, portrait
+  transposed); priced at 10, 15 or 25 generations by the aspect's tier (256x256, 341x341, 512x512 for a square).
+  **`generate-image-v2`** is estimated at 10 generations a call, at any size and however many candidates (0413: the cost
+  ledger's charges). **`bitforge`** (0413, `create-image-bitforge`) paints small images and style-matched sprite crops at
+  about 1 generation an image: each side 16 to 200 px; one image a request, so `-n N` is N requests (with `--seed S`, the
+  n-th sends S + n), and when a later one fails the images already made are kept; `--reference` is its style image, with
+  `--style-strength 0-100` (50 when a style image is sent without it; `gen.style_strength_unsupported` for another model or
+  with no style image); `--target-palette` is its forced palette (`color_image`), and it refuses `--max-colours`.
+  **`pixflux`** ([0415](../backlog/m7/0415-m7-clip-directions-pixflux-and-measured-estimates.md), `create-image-pixflux`)
+  paints image-to-image from our own art at 1 generation an image: `--init <png>` is its `init_image` (a crop of a painted
+  room, the prompt the change, so the result keeps the painting's pixels and palette), `--init-strength 1-999` how much of
+  it is kept (~500 barely moves, ~300 subtle, ~150 a real edit, ~50 composition only; PixelLab's default 300),
+  `--text-guidance 1-20` how closely it follows the prompt. The init image must be exactly the canvas: without `--size` the
+  canvas is its own size; another size, or an own size pixflux can't take, is `provider.reference_size` naming both sizes,
+  and it is never padded or scaled (that would change the picture being edited). Sizes: each side 16 to 400 px, area 32x32
+  to 400x400, even sides, multiples of 4 above 150x150 of area; its background removal is transparent only up to 200x200 of
+  area, so past it a call without `--keep-background` is `provider.background_unsupported`. It takes no `--reference`
+  (`gen.reference_unsupported`), refuses `--max-colours`, and `-n N` is N requests as bitforge's; `--init` and
+  `--init-strength` for another model are `gen.init_unsupported`, `--text-guidance` `gen.text_guidance_unsupported`. The
+  pending call (schema version 6) carries the init image as an input of role `init`, `init_strength` and `text_guidance`. A
+  sprite refuses these options (`gen.not_for_sprite`), except that its `--image` takes `--model` and `--style-strength`.
+  **An empty result** (ticket [0412](../backlog/m7/0412-m7-gen-flags-empty-results-and-keeps-the-background.md)): every
+  image a call gives is measured before it is stored. One with less than `[providers] empty_below` (default 0.01) of its
+  pixels opaque (alpha > 0), or none, is still stored, so the spend has its record, but its `imported.jsonl` line (schema
+  version 4: `opaque`, `empty`) marks it empty; `gen` and `approve` warn (`gen.variant_empty`, naming it and its opaque
+  share; for PixelLab with its background removal on, the likely cause and the call again with `--keep-background`), `show`
+  marks it, `queue` holds a `gen.variant_empty` stop while the Asset has no Pick, and `pick` refuses it
+  (`pick.variant_empty`, exit 3) without `--allow-empty`. **`--keep-background`** (PixelLab, `generate-image-v2` and
+  `generate-ui-v2`) sends `no_background: false`, kept in the pending call; PixelLab's removal can take a flat, outline-less
+  subject (a highlighter stroke) for background. A Provider that removes none refuses it (`gen.keep_background_unsupported`).
 
 ## 11. UI
 
@@ -1521,9 +1569,11 @@ one Plate, so the export is likely an atlas and a kit file rather than a `TileSe
 4. Image-to-3D: which local Runner fits 8 GB well enough, a Provider, or none (with Providers; deferred from M3, then from M6).
 5. ~~Which API provider comes first~~: decided 2026-11-23 by the Owner: OpenAI's GPT Image, through the OpenAI API, for
    the painted work (room Sources, `extend` pieces, Looks, Props and their states, portraits and their emotions), within
-   `[providers] budget_usd_month` ($15 in the art Project, since 2026-11-25 for OpenAI and PixelLab together). Its pieces re-render the kept strip, so `extend add` joins them
+   `[providers] budget_usd_month` ($15 in the art Project, since 2026-11-25 for OpenAI and PixelLab together; since
+   2026-11-28 for OpenAI only, PixelLab being on its yearly plan of 2,000 generations a month, ticket 0411). Its pieces re-render the kept strip, so `extend add` joins them
    under `--max-residual 1` ([0377](../backlog/m6/0377-m6-extend-joins-a-re-rendered-strip.md)). Sprites and their
-   animations: decided 2026-11-25 by the Owner, PixelLab, through its API on prepaid credits
+   animations: decided 2026-11-25 by the Owner, PixelLab, through its API on prepaid credits (on its yearly plan since
+   2026-11-28, and its `generate-ui-v2` for UI parts, ticket 0411)
    ([0354](../backlog/m6/0354-m6-provider-research-actors.md), built by [0386](../backlog/m6/0386-m6-pixellab-provider.md): the Provider
    0387, `gen` for a sprite 0388, motion from a render 0389); the
    study is [0353](../backlog/m6/0353-m6-provider-research.md).

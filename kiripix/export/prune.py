@@ -12,12 +12,12 @@ from pathlib import Path, PurePosixPath
 from kiripix.checks import Finding, Position
 from kiripix.core import atomic, cancel
 from kiripix.core.assets import ASSET_FILE, asset_dir, is_asset_id, parse_asset_id
-from kiripix.core.errors import fail
+from kiripix.core.errors import KiripixError, fail
 from kiripix.core.hashing import hash_bytes
 from kiripix.core.match import matches
 from kiripix.core.project import Project
 from kiripix.export.manifest import MANIFEST_DIR, Manifest, read_manifest
-from kiripix.export.target import GodotTarget
+from kiripix.export.target import GodotTarget, resolve_target
 
 SIDECAR = ".import"  # Godot's import settings, beside a file it imported
 
@@ -62,6 +62,16 @@ def deleted_assets(project: Project, target: GodotTarget) -> list[str]:
         return []
     ids = [path.stem for path in folder.glob("*.json") if is_asset_id(path.stem)]
     return sorted(asset_id for asset_id in ids if not _exists(project, asset_id))
+
+
+def exported_manifest(project: Project, asset_id: str) -> str | None:
+    """The res:// path of the Asset's Manifest in the game, when the game has one; None without (or with no game set)."""
+    try:
+        target = resolve_target(project)
+    except KiripixError:
+        return None
+    shown = target.manifest(asset_id)
+    return shown if target.path(shown).is_file() else None
 
 
 def _inside(res: str, folder: str) -> bool:

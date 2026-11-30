@@ -34,6 +34,13 @@ class VariantOut(BaseModel):
     imported_as: str | None = Field(
         description="The file name it was imported with, or null if it was imported before Kiripix recorded names.")
     size: int = Field(description="The stored file's size in bytes.")
+    empty: bool = Field(False, description="A Provider's call gave it with next to nothing opaque (ticket 0412): `pick` "
+                                           "refuses it without --allow-empty.")
+    opaque: float | None = Field(None, description="For an image a Provider's call made: the share of its pixels with "
+                                                   "alpha > 0, 0 to 1; null for one imported.")
+
+    def mark(self) -> str:
+        return f" (empty: {self.opaque or 0:.1%} opaque)" if self.empty else ""
 
 
 class ClipSourceOut(VariantOut):
@@ -180,15 +187,17 @@ class ShowData(BaseModel):
 
     def text(self) -> str:
         lines = [f"{self.asset} ({self.kind})" + (f", made from {self.base}" if self.base else "")]
-        lines += [f"  variant {v.name}{' (picked)' if v.name == self.picked else ''}" for v in self.variants]
+        lines += [f"  variant {v.name}{' (picked)' if v.name == self.picked else ''}{v.mark()}" for v in self.variants]
         for state in self.states:
             lines.append(f"  state {state.state} ({state.width}x{state.height})"
                          + (f", picked {state.picked}" if state.picked else ", no Source picked"))
-            lines += [f"    variant {v.name}{' (picked)' if v.name == state.picked else ''}" for v in state.variants]
+            lines += [f"    variant {v.name}{' (picked)' if v.name == state.picked else ''}{v.mark()}"
+                      for v in state.variants]
         for emotion in self.emotions:
             lines.append(f"  emotion {emotion.emotion}" + (f", picked {emotion.picked}" if emotion.picked else ", no image picked")
                          + ("" if emotion.current or emotion.picked is None else " (made on another Source)"))
-            lines += [f"    variant {v.name}{' (picked)' if v.name == emotion.picked else ''}" for v in emotion.variants]
+            lines += [f"    variant {v.name}{' (picked)' if v.name == emotion.picked else ''}{v.mark()}"
+                      for v in emotion.variants]
         lines += [f"  parameters {self.parameters.file}"] if self.parameters is not None else []
         for t in self.things:
             lines.append(f"  thing {t.thing}, current {t.current}" + (" (base)" if t.from_base else "") + (f", held by {', '.join(t.attached_by)}" if t.attached_by else ""))
@@ -215,8 +224,10 @@ class ShowData(BaseModel):
 
 
 def _variant(project: Project, asset: Asset, names: dict[str, str], name: str, path: Path) -> VariantOut:
+    record = sources.imported_record(asset, path) if path.suffix == ".png" else None
     return VariantOut(name=name, file=project.relative(path),
-                      imported_as=names.get(path.relative_to(asset.dir).as_posix()), size=path.stat().st_size)
+                      imported_as=names.get(path.relative_to(asset.dir).as_posix()), size=path.stat().st_size,
+                      empty=bool(record and record.empty), opaque=record.opaque if record else None)
 
 
 def _wearables(project: Project, asset: Asset, cache: HashCache) -> list[WearableOut]:

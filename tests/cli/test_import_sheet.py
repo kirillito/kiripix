@@ -141,7 +141,7 @@ def test_show_lists_each_sheet_with_its_size_and_a_zips_png_count(project: Kirip
     assert set(by_name) == {png["sheet"], archive["sheet"]}
     assert by_name[png["sheet"]] == {
         "name": png["sheet"], "file": png["file"], "imported_as": "walk.png", "size": len(png_bytes()),
-        "png_count": None}
+        "png_count": None, "empty": False, "opaque": None}
     assert by_name[archive["sheet"]]["size"] == (folder / "src" / "sheets" / f"{archive['sheet']}.zip").stat().st_size
     assert by_name[archive["sheet"]]["png_count"] == 2
     assert by_name[archive["sheet"]]["file"].endswith(".zip")

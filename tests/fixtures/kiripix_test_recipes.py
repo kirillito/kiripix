@@ -16,6 +16,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -1200,7 +1201,8 @@ openai_provider.set_transport(_fake_openai)
 # The PixelLab Provider over a fake transport (ticket 0387): every request, polls and DELETEs included, is kept as JSON in the
 # working folder's `pixellab-requests/` (the key only as `bearer`). Jobs queue for one poll, then run for one, then end. The
 # polls come fast (0.05 s). A description, action or state name holding a marker changes the answer: FAIL (the job fails),
-# FAIL-BILLED (fails with a charge of $0.01), 402 (the POST is refused), GENERATIONS (charged in generations, 1.0), HOLD (the job
+# FAIL-BILLED (fails with a charge of $0.01), 402 (the POST is refused), GENERATIONS (charged in generations, 1.0), EMPTY and
+# SPECK (an image call answers transparent images, SPECK with 5 opaque pixels: ticket 0412), HOLD (the job
 # stays queued while the file `pixellab-hold` exists; `pixellab-holding` appears when it is first polled, so a test can cancel
 # it). STOP-<direction word> and STOP-animate fail (free) only the jobs of that direction, or the animation's; STOPBILLED-... the same
 # with a $0.01 charge (0388's tests stop a clip's jobs part way). A character from our frames is charged 0.25 generations; the rest in USD at the price list's figures. The first GET of
@@ -1215,7 +1217,20 @@ _PIXELLAB_CHARACTERS: dict[str, dict[str, Any]] = {}
 _PIXELLAB_ZIP_ASKED: set[str] = set()
 _PIXELLAB_USD = {"generate-image-v2": 0.082, "create-character-v3": 0.03, "create-character-state": 0.075,
                  "estimate-custom-skeleton": 0.005, "estimate-skeleton": 0.005, "animate-with-skeleton-v3": 0.016,
-                 "generate-8-rotations-v3": 0.0203, "animate-with-text-v3": 0.022}
+                 "generate-8-rotations-v3": 0.0203, "animate-with-text-v3": 0.022, "generate-ui-v2": 0.0,
+                 "create-image-bitforge": 0.0, "create-image-pixflux": 0.0}
+# generate-ui-v2's body keys (the OpenAPI's GenerateUIV2Request, read 2026-11-28: no others); it is charged in plan
+# generations, 10 at the smallest tier, as a plan's answer is (ticket 0411)
+_PIXELLAB_UI_KEYS = {"description", "image_size", "seed", "no_background", "concept_image", "color_palette", "target_palette"}
+# create-image-bitforge (ticket 0413; the OpenAPI's CreateImageBitforgeRequest, read 2026-11-29, has more, none of them sent)
+# answers at once, `{"usage", "image"}`, the image as a data URL; charged 1 generation. Its description's FAIL-AFTER-<n> is
+# refused (HTTP 500, free) once n bitforge requests were sent.
+_PIXELLAB_BITFORGE_KEYS = {"description", "image_size", "no_background", "style_image", "style_strength", "color_image", "seed"}
+# create-image-pixflux (ticket 0415; the OpenAPI's CreateImagePixfluxRequest, read 2026-11-29, has more, none of them sent)
+# answers at once as bitforge does, charged 1 generation. It refuses (422) unknown keys, a size outside its rule and an
+# init_image of another size than the canvas, and answers the init image back (so a test sees it kept), else a flat colour.
+_PIXELLAB_PIXFLUX_KEYS = {"description", "image_size", "no_background", "init_image", "init_image_strength", "color_image",
+                          "seed", "text_guidance_scale"}
 
 
 def _png_b64(size: tuple[int, int], colour: tuple[int, int, int]) -> str:
@@ -1224,6 +1239,19 @@ def _png_b64(size: tuple[int, int], colour: tuple[int, int, int]) -> str:
 
     out = io.BytesIO()
     Image.new("RGBA", size, (*colour, 255)).save(out, format="PNG")
+    return base64.b64encode(out.getvalue()).decode("ascii")
+
+
+def _speck_b64(size: tuple[int, int], number: int, opaque: int) -> str:
+    """A transparent image (its RGB told apart by `number`) whose first `opaque` pixels of the top row are opaque."""
+    import base64
+    import io
+
+    image = Image.new("RGBA", size, (200, 180, number, 0))
+    for x in range(min(opaque, size[0])):
+        image.putpixel((x, 0), (240, 220, 40, 255))
+    out = io.BytesIO()
+    image.save(out, format="PNG")
     return base64.b64encode(out.getvalue()).decode("ascii")
 
 
@@ -1312,6 +1340,12 @@ def _fake_pixellab(method: str, path: str, body: Any, key: str, check_cancel: Ch
         if endpoint == "generate-8-rotations-v3" and "view" in body and not body.get("direction_images"):  # 0390's trial
             return 422, {"detail": "view is only used with direction_images: a single sprite is rotated as drawn. "
                                    "Drop view or add direction_images."}
+        if endpoint == "generate-ui-v2" and (set(body) - _PIXELLAB_UI_KEYS or not body.get("description")):
+            return 422, {"detail": f"generate-ui-v2: unknown keys {sorted(set(body) - _PIXELLAB_UI_KEYS)} or no description"}
+        if endpoint == "create-image-bitforge":
+            return _fake_bitforge(body, text, folder)
+        if endpoint == "create-image-pixflux":
+            return _fake_pixflux(body)
         if "south" in (body or {}).get("direction_images", {}):  # the OpenAPI's enum for create-character-v3 has no south
             return 422, {"detail": "direction_images: south is not allowed (it is the reference_image)"}
         job_id = f"job-{number:03}"
@@ -1332,6 +1366,40 @@ def _fake_pixellab(method: str, path: str, body: Any, key: str, check_cancel: Ch
     return 405, {"detail": "no such route"}
 
 
+def _fake_bitforge(body: dict[str, Any], text: str, folder: Path) -> tuple[int, Any]:
+    size = body.get("image_size") or {}
+    sides = (size.get("width", 0), size.get("height", 0))
+    if set(body) - _PIXELLAB_BITFORGE_KEYS or not body.get("description") or not all(16 <= s <= 200 for s in sides):
+        return 422, {"detail": f"create-image-bitforge: unknown keys {sorted(set(body) - _PIXELLAB_BITFORGE_KEYS)}, no "
+                               f"description or a size {sides} outside 16 to 200"}
+    if not 0 <= body.get("style_strength", 0) <= 100:
+        return 422, {"detail": "style_strength is 0 to 100"}
+    stop = re.search(r"FAIL-AFTER-(\d+)", text)
+    sent = sum(1 for p in folder.glob("*.json") if json.loads(p.read_text(encoding="utf-8"))["path"] == "/create-image-bitforge")
+    if stop and sent > int(stop.group(1)):  # this request is already kept, so `sent` counts it
+        return 500, {"detail": "the fake bitforge failed on purpose"}
+    shade = 40 * sent % 250
+    return 200, {"usage": {"type": "generations", "generations": 1.0},
+                 "image": {"type": "base64", "base64": "data:image/png;base64," + _png_b64(sides, (shade, 120, 60))}}
+
+
+def _fake_pixflux(body: dict[str, Any]) -> tuple[int, Any]:
+    size = body.get("image_size") or {}
+    width, height = size.get("width", 0), size.get("height", 0)
+    step = 4 if width * height > 150 * 150 else 2
+    if (set(body) - _PIXELLAB_PIXFLUX_KEYS or not body.get("description") or not 16 <= min(width, height)
+            or max(width, height) > 400 or not 1024 <= width * height <= 160000 or width % step or height % step):
+        return 422, {"detail": f"create-image-pixflux: unknown keys {sorted(set(body) - _PIXELLAB_PIXFLUX_KEYS)}, no "
+                               f"description or a size {width}x{height} it doesn't take"}
+    if "init_image" in body and _png_size_of(body["init_image"]) != (width, height):
+        return 422, {"detail": "init_image must be exactly the canvas size"}
+    if not 1 <= body.get("init_image_strength", 300) <= 999 or not 1 <= body.get("text_guidance_scale", 8) <= 20:
+        return 422, {"detail": "init_image_strength is 1 to 999, text_guidance_scale 1 to 20"}
+    image = body["init_image"]["base64"] if "init_image" in body else _png_b64((width, height), (90, 140, 60))
+    return 200, {"usage": {"type": "generations", "generations": 1.0},
+                 "image": {"type": "base64", "base64": "data:image/png;base64," + image}}
+
+
 def _pixellab_job_end(job: dict[str, Any]) -> dict[str, Any]:
     text, endpoint, body = job["text"], job["endpoint"], job["body"]
     scopes = [str((body or {}).get("direction"))] + (["animate"] if endpoint == "animate-with-skeleton-v3" else [])
@@ -1347,6 +1415,8 @@ def _pixellab_job_end(job: dict[str, Any]) -> dict[str, Any]:
         return {"id": job["id"], "status": "failed", "error": "the fake job failed on purpose"}
     if "GENERATIONS" in text:
         usage: dict[str, Any] = {"type": "generations", "generations": 1.0}
+    elif endpoint == "generate-ui-v2":
+        usage = {"type": "generations", "generations": 10.0}
     elif "reference_image" in (body or {}):  # everything drawn by us: imported for 0.25; else ceil(w*h*n/65536), as the OpenAPI says
         width, height = _png_size_of(body["reference_image"])
         every = len(body.get("direction_images") or {}) >= body.get("n_directions", 8) - 1
@@ -1354,10 +1424,14 @@ def _pixellab_job_end(job: dict[str, Any]) -> dict[str, Any]:
     else:
         usage = {"type": "usd", "usd": _PIXELLAB_USD[endpoint]}
     last: dict[str, Any] = {}
-    if endpoint == "generate-image-v2":
+    if endpoint in ("generate-image-v2", "generate-ui-v2"):
         width, height = body["image_size"]["width"], body["image_size"]["height"]
-        last = {"images": [{"type": "base64", "format": "png", "base64": _png_b64((width, height), (30 * n, 90, 150))}
-                           for n in range(1, 5)]}
+        if "EMPTY" in text or "SPECK" in text:  # ticket 0412: background removal took the subject (all of it, or but a speck)
+            last = {"images": [{"type": "base64", "format": "png",
+                                "base64": _speck_b64((width, height), n, 5 if "SPECK" in text else 0)} for n in range(1, 5)]}
+        else:
+            last = {"images": [{"type": "base64", "format": "png", "base64": _png_b64((width, height), (30 * n, 90, 150))}
+                               for n in range(1, 5)]}
     elif endpoint == "generate-8-rotations-v3":  # the first frame comes back unchanged, the rest are new
         width, height = _png_size_of(body["first_frame"])
         frames = [body["first_frame"]["base64"]] + [_png_b64((width, height), (25 * n, 200, 40)) for n in range(1, 8)]

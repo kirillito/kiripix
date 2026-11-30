@@ -48,7 +48,7 @@ from kiripix.export.godot import (
 )
 from kiripix.export.manifest import ExportedIds, Manifest, SoundEntry, kiripix_version, read_manifest, write_manifest
 from kiripix.export.merge import apply_repairs, driver_finding, install_driver, merge_files, plan_repairs
-from kiripix.export.prune import PrunePlan, PruneResult, apply_prune, plan_prune, preview
+from kiripix.export.prune import PrunePlan, PruneResult, apply_prune, exported_manifest, plan_prune, preview
 from kiripix.export.icon import ICON_FILE, ICON_RECORD, read_icon
 from kiripix.export.npc import exported_files as npc_file, read_npc
 from kiripix.recipes.npc import NPC_FILE
@@ -546,4 +546,4 @@ def export_command(project: Project, asset: Asset, cache: HashCache, states: lis
 
 __all__ = ["EXPORT_STAGE", "EXPORTERS", "ExportOptions", "ExportResult", "ExportRun", "PruneResult", "export_assets",
            "export_command", "export_stamp", "ExitPairing", "exit_pairings", "export_pending", "frozen_findings", "frozen_layer_findings", "frozen_loop_findings", "loop_edit_findings", "state_edit_findings", "emotion_freeze_findings", "install_driver", "merge_files", "pairing_findings",
-           "apply_repairs", "plan_repairs", "prune_assets", "resolve_target"]
+           "apply_repairs", "exported_manifest", "plan_repairs", "prune_assets", "resolve_target"]

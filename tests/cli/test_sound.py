@@ -128,8 +128,8 @@ def test_a_sound_id_with_the_wrong_prefix_is_a_project_finding(project: Kiripix)
 def test_the_default_use_rows_are_the_games_and_an_old_file_migrates(project: Kiripix) -> None:
     path = project.cwd / "kiripix.toml"
     text = path.read_text(encoding="utf-8")
-    assert "schema_version = 15" in text and "[sound.use.ambience]" in text
-    old = text.replace("schema_version = 15", "schema_version = 14")
+    assert "schema_version = 17" in text and "[sound.use.ambience]" in text
+    old = text.replace("schema_version = 17", "schema_version = 14")
     old = old[:old.index("[sound]")] + old[old.index("[inbox]"):]
     assert "[sound" not in old
     path.write_text(old, encoding="utf-8")

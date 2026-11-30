@@ -53,6 +53,8 @@ class QueueData(BaseModel):
             if stop.owner_action and stop.owner_action != what:
                 lines.append(f"           {stop.owner_action}")
             lines.extend(f"           note: {n.text}" for n in stop.notes)
+            lines.extend(f"           empty: Variant {e.variant} ({e.opaque:.1%} opaque); pick refuses it"
+                         for e in stop.empty_variants)
         for asset in self.agent_fixable:
             lines.append(f"agent    {asset.asset}: {asset.count} finding(s) an agent can fix")
         c = self.counts

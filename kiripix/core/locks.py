@@ -177,6 +177,29 @@ def _acquire(directory: Path, lock: str, wait: float, command_line: str, *, warm
             request.unlink(missing_ok=True)
 
 
+def _release(path: Path, ours: Callable[[LockHolder], bool]) -> None:
+    """Remove a lock file, if it is still ours. On Windows a file can't be removed while another handle has it open, and
+    a process waiting for this lock reads it ten times a second, so a removal that meets that read is tried again; one
+    left behind would hold the lock for as long as this process lives, since a live holder is never stale. This runs as
+    a Command ends or is cancelled, so it doesn't wait on a cancel token. Raises the last PermissionError if every
+    attempt meets one."""
+    pause = threading.Event()
+    for attempt in range(_RELEASE_ATTEMPTS):
+        holder = _read(path)
+        if holder is None and not path.exists():
+            return
+        if holder is not None:
+            if not ours(holder):
+                return
+            try:
+                path.unlink(missing_ok=True)
+                return
+            except PermissionError:
+                if attempt == _RELEASE_ATTEMPTS - 1:
+                    raise
+        pause.wait(0.05)
+
+
 @contextmanager
 def hold(state_dir: Path, locks: list[str], wait: float, command_line: str,
          on_wait: WaitNotice | None = None) -> Iterator[None]:
@@ -187,7 +210,8 @@ def hold(state_dir: Path, locks: list[str], wait: float, command_line: str,
     with ExitStack() as stack:
         for lock in sorted(set(locks), key=lambda name: (_rank(name), name)):
             path = _acquire(directory, lock, wait, command_line, on_wait=on_wait)
-            stack.callback(path.unlink, missing_ok=True)
+            # One file per lock, made exclusively: while it exists, this process's non-warm holder of it is this one.
+            stack.callback(_release, path, lambda holder: holder.pid == os.getpid() and not holder.warm)
         yield
 
 
@@ -223,17 +247,7 @@ def release_warm(path: Path) -> None:
     """Give the warm Runner's lock back, if it is still ours: another process may have found it stale. This runs on the
     watcher's thread or in a cancelled Command, so it doesn't wait on a cancel token; a virus scanner or an editor can hold
     the file open for a moment on Windows."""
-    pause = threading.Event()
-    for _ in range(_RELEASE_ATTEMPTS):
-        holder = _read(path)
-        if holder is None and not path.exists():
-            return
-        if holder is not None:
-            if holder.pid != os.getpid() or not holder.warm:
-                return
-            try:
-                path.unlink(missing_ok=True)
-                return
-            except PermissionError:
-                pass
-        pause.wait(0.05)
+    try:
+        _release(path, lambda holder: holder.pid == os.getpid() and holder.warm)
+    except PermissionError:
+        pass  # as before: a warm lock left behind is taken over once this process is gone

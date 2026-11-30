@@ -16,8 +16,41 @@ Not tested against the network (the Owner, 2026-11-23: tests cost $0): the tests
 trial's `save_images`, which finds every base64 image in the answer in order; `keep_first_frame` and the exact name of
 `estimate-skeleton`'s keypoints field were not seen in a real answer. A real run of 0388's tests-by-hand would settle them.
 
-Plain call (`call`): `generate-image-v2`, the candidates of PixelLab's grid as the result's images; the first input image,
-if any, is the style image (pixel size, palette, outline, shading), at most 256 px.
+Plain call (`call`), by model (`gen --model`; `generate-image-v2` by default):
+- `generate-image-v2`: the candidates of PixelLab's grid as the result's images; the first input image, if any, is the style
+  image (pixel size, palette, outline, shading), at most 256 px. Sizes up to 256 px. Estimated at IMAGE_GENERATIONS a call
+  (10), whatever its size or candidates.
+- `bitforge` (ticket 0413; `POST /create-image-bitforge`, OpenAPI read 2026-11-29, "Create S-M image" in PixelLab's plugin):
+  small images and style-matched sprite crops, about 1 generation an image. Synchronous: it answers `{"usage", "image":
+  <base64 image>}`, one image a request, so `count` images are `count` requests, one after another (with a seed, the n-th
+  is sent `seed + n`, or every image would be the same); when a later one fails, the images already made are the result
+  (they are charged). `description` the prompt, `image_size` the size (each side 16 to 200 px: BITFORGE_SIDE, so at most
+  200x200 = 40000 px; `size_refusal` names it), the first input image, if any, the `style_image` (a bare base64 image) with
+  `style_strength` (`ProviderRequest.style_strength`, 0 to 100; BITFORGE_STYLE_STRENGTH when not given, since the API's
+  default 0 leaves the style image out), the palette's colours as `color_image` (its forced palette: a PNG of one pixel a
+  colour). No `max_colors`: `palette_refusal` refuses `--max-colours`. Estimated at BITFORGE_GENERATIONS an image.
+- `pixflux` (`POST /create-image-pixflux`, OpenAPI's CreateImagePixfluxRequest read 2026-11-29, "Create image (new)" in
+  PixelLab's plugin): image-to-image from our own art. `ProviderRequest.init_image` is its `init_image` (exactly the canvas:
+  core refuses another size, `provider.reference_size`, and never pads or scales it), `init_strength` its
+  `init_image_strength` (1 to 999, how much of the input is KEPT: ~500 barely moves, ~300 subtle, ~150 a real edit, ~50
+  composition only; left out for the API's default, 300), `text_guidance` its `text_guidance_scale` (1 to 20; left out for
+  the API's 8). The palette is `color_image` as bitforge's (no `max_colors`); `seed`; `no_background`. It takes no style or
+  concept image (`takes_references`). Sizes (`size_refusal`): each side 16 to 400, area 32x32 to 400x400, both sides even,
+  and multiples of 4 above 150x150 of area (PixelLab's help, 2026-11-29). Background removal is transparent only up to
+  200x200 of area; above it PixelLab answers a flat colour, charged the same, so `background_refusal` refuses it there
+  (`--keep-background` takes the flat colour). Synchronous like bitforge, one image a request (`-n N` is N requests, the
+  seed counted up). The outline, shading, detail, view and direction hints aren't sent. Estimated at PIXFLUX_GENERATIONS an
+  image (PixelLab's help: 1 generation).
+- `generate-ui-v2` (ticket 0411; OpenAPI read 2026-11-28, "Generate UI (Pro)"): UI parts (panels, frames, buttons, bars).
+  `description` the prompt, `image_size` the size, the first input image, if any, the `concept_image` (`{image, size}`) that
+  guides the design. Sizes from 16 px up to the aspect's max (UI_TIERS: 512x512 square, 688x384 16:9, 600x448 4:3, 632x424
+  3:2, portrait ratios transposed); `size_refusal` names them for a size over it. Estimated in generations by the aspect's
+  tier: 10, 15 or 25 (UI_GENERATIONS); its USD is those at USD_PER_GENERATION.
+The two v2 models send `seed` (when given) and `target_palette` (`colors`: every pixel of every image is one of them; `name`;
+`max_colors`, 2 to 64, a cap on each image's colours), from `ProviderRequest.seed`, `palette`, `palette_name`, `max_colours`.
+All three send `no_background: true` (PixelLab's background removal), `false` with `ProviderRequest.keep_background` (`gen
+--keep-background`, ticket 0412): the removal can take a flat, outline-less subject (a highlighter stroke) for background
+and answer an empty image.
 
 Operations (`operate`; `OperationRequest(name, params, images)`), each params key is optional unless marked `*`:
 
@@ -64,9 +97,12 @@ from __future__ import annotations
 import base64
 import json
 import re
+import struct
 import threading
+import zlib
 import urllib.error
 import urllib.request
+import math
 from collections.abc import Callable
 from typing import Any
 
@@ -84,23 +120,65 @@ LATE_AFTER_S = 60.0
 JOB_TIMEOUT_S = 15 * 60
 ZIP_TRIES = 12  # a character's ZIP answers 423 while it is built
 
-PRICES_DATE = "2026-11-27"
+PRICES_DATE = "2026-11-29"
 # PixelLab's estimates in USD (its price list and the OpenAPI text, read 2026-11-25; 0354's charges for the figures it
 # measured). A generation on prepaid credits is priced at USD_PER_GENERATION, the "1 generation" of a 64 px
 # create-character-with-8-directions. PixelLab's charge, not these, counts once known.
 USD_PER_GENERATION = 0.0173
-IMAGE_USD = 0.082  # generate-image-v2, up to 256 x 256, however many candidates (0354: $0.164 for two calls)
+# generate-image-v2 a call, at any size up to 256 px and however many candidates (ticket 0413): in the art Project's cost
+# ledger every 0216 and 0266 call, 16x16 to 64x40, was charged 10 generations, and one at 40x32 was charged 15. The 0.082
+# this replaced (0354's two calls) was about 4.7 generations, so gen stated half the charge.
+IMAGE_GENERATIONS = 10
+IMAGE_USD = round(IMAGE_GENERATIONS * USD_PER_GENERATION, 6)
 CHARACTER_FROM_FRAMES_USD = 0.0043  # create-character-v3 from all the frames, measured 2026-11-27: $0.004325 (0.25 generations)
 ROTATIONS_USD = 0.0203  # generate-8-rotations-v3 at 32 px, measured 2026-11-27: $0.020301
-RIG_USD = 0.006  # estimate-custom-skeleton (0354: about $0.005)
+# A sprite's state and its rig motion, from the art Project's cost ledger (2026-11-29, sprite.raccoon): `--state` at a 32 px
+# canvas was charged 10 generations (estimated 4.34 from the price list's $0.075); `--motion rig` 4 a direction,
+# estimate-custom-skeleton 1 and animate-with-skeleton-v3 3 (estimated 5.09 for four directions, charged 16). The state's
+# larger canvases are the price list's guesses scaled by the same 10 / 4.34, rounded. PixelLab's charge, not these, counts
+# once known (the ledger line says `"estimated": false`).
+RIG_USD = round(1 * USD_PER_GENERATION, 6)  # estimate-custom-skeleton: 1 generation, measured 2026-11-29
 SKELETON_USD = 0.005  # estimate-skeleton
-STATE_USD = ((84, 0.075), (112, 0.115), (168, 0.15), (256, 0.20))  # by the canvas's longer edge; 0.20 isn't listed, a guess
-ANIMATE_USD = ((8, 0.016), (15, 0.024))  # by frame count, per direction; 0.016 measured at 4 and 8 frames, 0.024 a guess
+STATE_GENERATIONS = ((84, 10), (112, 15), (168, 20), (256, 27))  # by the canvas's longer edge; 10 measured at 32 px
+STATE_USD = tuple((edge, round(generations * USD_PER_GENERATION, 6)) for edge, generations in STATE_GENERATIONS)
+# animate-with-skeleton-v3, per direction: 3 generations measured at 8 frames (2026-11-29); 15 frames isn't measured, so at
+# least the same
+ANIMATE_USD = ((8, round(3 * USD_PER_GENERATION, 6)), (15, round(3 * USD_PER_GENERATION, 6)))
 KEYFRAMES_USD = ((4, 0.022), (8, 0.03), (16, 0.045))  # animate-with-text-v3 by frame count; 0.022 at 32 px and 4 frames
 # (the ticket 0391 text, 2026-11-25), 0.019 measured at 8 (run 112 of 0354); the rest guesses on the cap-safe side
 KEYFRAMES_FRAMES = (4, 16)  # even
 KEYFRAMES_PIXELS = 524_288  # width x height x frame_count
 MAX_PX = 256
+IMAGE_MODEL = "generate-image-v2"
+UI_MODEL = "generate-ui-v2"
+BITFORGE_MODEL = "bitforge"
+PLAIN_ENDPOINTS = {BITFORGE_MODEL: "create-image-bitforge"}  # a model whose endpoint isn't its own name
+BITFORGE_GENERATIONS = 1.0  # an image, measured 2026-11-29: 16x16 with a style image charged 1.0 (0413)
+BITFORGE_SIDE = (16, 200)  # each side of `image_size` (the OpenAPI's ImageSize), so at most 200 x 200 = 40000 px
+BITFORGE_STYLE_STRENGTH = 50  # sent with a style image when no strength is: the OpenAPI's "50 = balanced"
+PIXFLUX_MODEL = "pixflux"
+PLAIN_ENDPOINTS[PIXFLUX_MODEL] = "create-image-pixflux"
+PIXFLUX_GENERATIONS = 1.0  # an image (PixelLab's help for create_image_pixflux, 2026-11-29: "Cost: 1 generation")
+PIXFLUX_SIDE = (16, 400)  # each side
+PIXFLUX_AREA = (32 * 32, 400 * 400)
+PIXFLUX_STEP_4_ABOVE = 150 * 150  # above this area both sides are multiples of 4; else even
+PIXFLUX_CLEAR_AREA = 200 * 200  # the largest area its background removal leaves transparent
+PIXFLUX_INIT_STRENGTH = (1, 999)
+PIXFLUX_TEXT_GUIDANCE = (1.0, 20.0)
+# generate-ui-v2's sizes (ticket 0411, the Owner's reading of PixelLab's price list and the OpenAPI, 2026-11-28): per aspect
+# (width / height, landscape; a portrait size transposes them), the largest canvas priced at each of UI_GENERATIONS. The
+# last is the aspect's max. A size is priced at the aspect nearest its own.
+UI_GENERATIONS = (10, 15, 25)
+UI_TIERS: dict[str, tuple[tuple[int, int], ...]] = {
+    "1:1": ((256, 256), (341, 341), (512, 512)),
+    "16:9": ((344, 192), (458, 256), (688, 384)),
+    "4:3": ((300, 224), (400, 298), (600, 448)),
+    "3:2": ((316, 212), (421, 282), (632, 424)),
+}
+UI_MIN_PX = 16
+UI_CONCEPT_MAX_PX = 792  # the schema's widest image_size; a concept image past it is refused before it is sent
+PALETTE_COLOURS = (2, 256)  # target_palette.colors
+MAX_COLOURS = (2, 64)  # target_palette.max_colors
 DIRECTIONS = ("south", "south-west", "west", "north-west", "north", "north-east", "east", "south-east")
 FOUR = ("south", "west", "north", "east")
 ROTATION_ORDER = ("south", "south-east", "east", "north-east", "north", "north-west", "west", "south-west")  # clockwise
@@ -117,9 +195,14 @@ class PixelLab(Provider):
     description = ("PixelLab, through the PixelLab API v2: pixel-art images, sprite characters, their poses and their motion "
                    "(paid, per generation or in USD).")
     key_name = "PIXELLAB_API_KEY"
-    default_model = "generate-image-v2"
+    default_model = IMAGE_MODEL
+    models = (IMAGE_MODEL, UI_MODEL, BITFORGE_MODEL, PIXFLUX_MODEL)
     max_count = 64
-    max_images_in = 1  # the style image, sent as a `--reference`
+    max_images_in = 1  # the style image (generate-image-v2, bitforge), the concept image (generate-ui-v2) or pixflux's init image
+    takes_seed = True
+    takes_palette = True
+    usd_per_generation = USD_PER_GENERATION
+    removes_background = True  # `no_background` is true unless `gen --keep-background` (ticket 0412)
     edits = False  # generate-image-v2 takes no image to edit and no mask: gen refuses --look, --state, --emotion, --side
     prices_date = PRICES_DATE
     terms = TERMS
@@ -133,33 +216,163 @@ class PixelLab(Provider):
 
     def estimate_usd(self, model: str, size: tuple[int, int], quality: str, count: int, images_in: int,
                      prompt_chars: int) -> float:
-        return IMAGE_USD  # whatever the number of candidates: the grid is one call
+        generations = self.estimate_generations(model, size, quality, count, images_in, prompt_chars)
+        return round(float(generations or 0.0) * USD_PER_GENERATION, 6)
+
+    def estimate_generations(self, model: str, size: tuple[int, int], quality: str, count: int, images_in: int,
+                             prompt_chars: int) -> float | None:
+        if model == UI_MODEL:
+            return float(ui_generations(size))
+        if model == BITFORGE_MODEL:
+            return round(count * BITFORGE_GENERATIONS, 2)  # a request an image
+        if model == PIXFLUX_MODEL:
+            return round(count * PIXFLUX_GENERATIONS, 2)
+        return float(IMAGE_GENERATIONS)  # whatever the number of candidates: the grid is one call
+
+    def takes_style_strength(self, model: str) -> bool:
+        return model == BITFORGE_MODEL
+
+    def takes_init(self, model: str) -> bool:
+        return model == PIXFLUX_MODEL
+
+    def init_strengths(self, model: str) -> tuple[int, int] | None:
+        return PIXFLUX_INIT_STRENGTH if model == PIXFLUX_MODEL else None
+
+    def text_guidances(self, model: str) -> tuple[float, float] | None:
+        return PIXFLUX_TEXT_GUIDANCE if model == PIXFLUX_MODEL else None
+
+    def takes_references(self, model: str) -> bool:
+        return model != PIXFLUX_MODEL
+
+    def background_refusal(self, model: str, size: tuple[int, int]) -> str | None:
+        if model == PIXFLUX_MODEL and size[0] * size[1] > PIXFLUX_CLEAR_AREA:
+            return (f"{size[0]}x{size[1]} px is {size[0] * size[1]} px of area: {PIXFLUX_MODEL} removes the background only up "
+                    f"to {PIXFLUX_CLEAR_AREA} px (200x200); above it the image comes back on a flat colour, charged the same")
+        return None
 
     def fit_size(self, model: str, wanted: tuple[int, int]) -> tuple[int, int]:
         width, height = (max(1, int(v)) for v in wanted)
+        if model == PIXFLUX_MODEL:
+            return pixflux_fit((width, height))
+        if model == BITFORGE_MODEL:
+            low, high = BITFORGE_SIDE
+            scale = min(1.0, high / max(width, height))
+            return (min(high, max(low, round(width * scale))), min(high, max(low, round(height * scale))))
+        if model == UI_MODEL:  # a size within the aspect's max is sent as it is; one past it (core's default) is brought
+            if _ui_tier((width, height)) is not None:  # down to the aspect's cheapest tier
+                return max(UI_MIN_PX, width), max(UI_MIN_PX, height)
+            edge_w, edge_h = _ui_tiers((width, height))[0]
+            scale = min(edge_w / width, edge_h / height)
+            return max(UI_MIN_PX, math.floor(width * scale)), max(UI_MIN_PX, math.floor(height * scale))
         scale = min(1.0, MAX_PX / max(width, height))
         return max(16, round(width * scale)), max(16, round(height * scale))
 
-    # --- the plain call: generate-image-v2 ------------------------------------------------------------------------
+    def palette_refusal(self, model: str, colours: list[str], max_colours: int | None) -> str | None:
+        if model in (BITFORGE_MODEL, PIXFLUX_MODEL) and max_colours is not None:
+            return (f"{model} takes no cap on an image's colours (--max-colours); it takes a forced palette "
+                    "(--target-palette)")
+        try:
+            target_palette(colours, None, max_colours)
+        except ProviderError as error:
+            return str(error)
+        return None
+
+    def size_refusal(self, model: str, size: tuple[int, int]) -> str | None:
+        width, height = size
+        if model == PIXFLUX_MODEL:
+            return pixflux_refusal(size)
+        if model == BITFORGE_MODEL:
+            low, high = BITFORGE_SIDE
+            if min(width, height) < low or max(width, height) > high:
+                return (f"{width}x{height} px: {BITFORGE_MODEL} takes each side from {low} to {high} px, so at most "
+                        f"{high}x{high} ({high * high} px)")
+            return None
+        if model != UI_MODEL:
+            return None
+        if min(width, height) < UI_MIN_PX:
+            return f"{width}x{height} px: {UI_MODEL} takes at least {UI_MIN_PX}x{UI_MIN_PX}; {ui_sizes_text()}"
+        if _ui_tier(size) is None:
+            most = _ui_tiers(size)[-1]
+            return (f"{width}x{height} px is over {UI_MODEL}'s max for its aspect ({most[0]}x{most[1]}); "
+                    f"{ui_sizes_text()}")
+        return None
+
+    # --- the plain call: generate-image-v2, generate-ui-v2, bitforge ----------------------------------------------------
 
     def call(self, request: ProviderRequest, key: str | None, check_cancel: CheckCancel,
              wait: Wait | None = None) -> ProviderResult:
         key = _need_key(key)
         if wait is None:
             raise ProviderError("the PixelLab Provider needs a `wait` to poll its jobs")
+        if request.model not in self.models:
+            raise ProviderError(f"the pixellab Provider has no model '{request.model}': {', '.join(self.models)}")
+        if request.model in (BITFORGE_MODEL, PIXFLUX_MODEL):
+            return self._one_a_request(request, key, check_cancel, wait)
         body: dict[str, Any] = {"description": request.prompt,
-                                "image_size": {"width": request.size[0], "height": request.size[1]}, "no_background": True}
-        if request.images:
+                                "image_size": {"width": request.size[0], "height": request.size[1]},
+                                "no_background": not request.keep_background}
+        if request.model == UI_MODEL:
+            refusal = self.size_refusal(UI_MODEL, request.size)
+            if refusal:
+                raise ProviderError(refusal)
+            if request.images:
+                concept = request.images[0]
+                width, height = _png_size(concept)
+                body["concept_image"] = {"image": _image(concept.png, UI_CONCEPT_MAX_PX),
+                                         "size": {"width": width, "height": height}}
+        elif request.images:
             style = request.images[0]
             width, height = _png_size(style)
             body["style_image"] = {"image": _image(style.png), "size": {"width": width, "height": height}}
             body["style_options"] = {"color_palette": True, "outline": True, "detail": True, "shading": True}
-        done = _post("generate-image-v2", body, key, check_cancel, wait)
+        if request.seed is not None:
+            body["seed"] = int(request.seed)
+        palette = target_palette(request.palette, request.palette_name, request.max_colours)
+        if palette:
+            body["target_palette"] = palette
+        done = _post(request.model, body, key, check_cancel, wait)
         images = _images_in(done.payload)[:request.count]
         if not images:
             raise ProviderError("PixelLab answered with no images",
                                 billed_usd=done.usd, billed_generations=done.generations)
         return ProviderResult(images=images, usd=done.usd, generations=done.generations)
+
+    def _one_a_request(self, request: ProviderRequest, key: str, check_cancel: CheckCancel,
+                       wait: Wait) -> ProviderResult:
+        """`count` requests to create-image-bitforge or create-image-pixflux, one image each (see the module's text)."""
+        model = request.model
+        refusal = self.size_refusal(model, request.size) or (
+            self.palette_refusal(model, list(request.palette), request.max_colours))
+        if refusal:
+            raise ProviderError(refusal)
+        if model == PIXFLUX_MODEL:
+            if not request.keep_background and (refusal := self.background_refusal(model, request.size)):
+                raise ProviderError(refusal)
+            body = pixflux_body(request)
+        else:
+            body = bitforge_body(request)
+        endpoint = PLAIN_ENDPOINTS[model]
+        images: list[bytes] = []
+        usd: float | None = None
+        generations: float | None = None
+        for number in range(request.count):
+            check_cancel()
+            sent = dict(body)
+            if request.seed is not None:
+                sent["seed"] = int(request.seed) + number
+            try:
+                done = _post(endpoint, sent, key, check_cancel, wait)
+            except ProviderError as error:
+                if not images:
+                    raise
+                usd = _add(usd, error.billed_usd)  # the images already made are kept: they are charged
+                generations = _add(generations, error.billed_generations)
+                break
+            usd, generations = _add(usd, done.usd), _add(generations, done.generations)
+            images += _images_in(done.payload)[:1]
+        if not images:
+            raise ProviderError("PixelLab answered with no image", billed_usd=usd, billed_generations=generations)
+        return ProviderResult(images=images, usd=usd, generations=generations)
 
     # --- operations -----------------------------------------------------------------------------------------------
 
@@ -329,6 +542,165 @@ class PixelLab(Provider):
         return OperationResult(name=request.name, usd=done.usd, generations=done.generations, images=out, job_ids=done.job_ids)
 
 
+# --- generate-ui-v2's sizes and the target palette -----------------------------------------------------------------
+
+def _ui_tiers(size: tuple[int, int]) -> tuple[tuple[int, int], ...]:
+    """The tiers of the aspect nearest `size`'s (by the log of the ratio), transposed for a portrait size."""
+    width, height = (max(1, int(v)) for v in size)
+    ratio = max(width, height) / min(width, height)
+
+    def distance(name: str) -> float:
+        w, h = UI_TIERS[name][0]
+        return abs(math.log(ratio / (w / h)))
+
+    tiers = UI_TIERS[min(UI_TIERS, key=distance)]
+    return tiers if width >= height else tuple((h, w) for w, h in tiers)
+
+
+def _ui_tier(size: tuple[int, int]) -> int | None:
+    """generate-ui-v2's price in generations for `size`: the first tier of its aspect that holds it; None past its max."""
+    width, height = size
+    for (w, h), generations in zip(_ui_tiers(size), UI_GENERATIONS, strict=True):
+        if width <= w and height <= h:
+            return generations
+    return None
+
+
+def ui_generations(size: tuple[int, int]) -> int:
+    """`_ui_tier`, a ProviderError past the aspect's max."""
+    generations = _ui_tier(size)
+    if generations is None:
+        raise ProviderError(f"{size[0]}x{size[1]} px is over {UI_MODEL}'s max for its aspect; {ui_sizes_text()}")
+    return generations
+
+
+def ui_sizes_text() -> str:
+    """The sizes generate-ui-v2 takes, for a refusal."""
+    pairs = []
+    for name, tiers in UI_TIERS.items():
+        w, h = tiers[-1]
+        pairs.append(f"{w}x{h} ({name})" if w == h else f"{w}x{h} or {h}x{w} ({name})")
+    return f"the largest it takes at each aspect: {', '.join(pairs)}"
+
+
+def target_palette(colours: tuple[str, ...] | list[str], name: str | None, max_colours: int | None) -> dict[str, Any] | None:
+    """`target_palette` as PixelLab takes it, or None when nothing is asked; a ProviderError for one it would refuse."""
+    if not colours and max_colours is None:
+        return None
+    palette: dict[str, Any] = {}
+    if colours:
+        bad = [c for c in colours if re.fullmatch(r"#[0-9a-fA-F]{6}", c) is None]
+        if bad:
+            raise ProviderError(f"{', '.join(bad)}: a target palette's colours are #rrggbb")
+        if not PALETTE_COLOURS[0] <= len(colours) <= PALETTE_COLOURS[1]:
+            raise ProviderError(f"{len(colours)} colours: a target palette has {PALETTE_COLOURS[0]} to {PALETTE_COLOURS[1]}")
+        palette["colors"] = [c.lower() for c in colours]
+        if name:
+            palette["name"] = name[:100]
+    if max_colours is not None:
+        if not MAX_COLOURS[0] <= max_colours <= MAX_COLOURS[1]:
+            raise ProviderError(f"max colours {max_colours}: PixelLab takes {MAX_COLOURS[0]} to {MAX_COLOURS[1]}")
+        palette["max_colors"] = int(max_colours)
+    return palette
+
+
+def bitforge_body(request: ProviderRequest) -> dict[str, Any]:
+    """create-image-bitforge's body for one image, without its seed (the caller adds it per request)."""
+    body: dict[str, Any] = {"description": request.prompt,
+                            "image_size": {"width": request.size[0], "height": request.size[1]},
+                            "no_background": not request.keep_background}
+    if request.images:
+        body["style_image"] = _image(request.images[0].png)
+        strength = BITFORGE_STYLE_STRENGTH if request.style_strength is None else int(request.style_strength)
+        body["style_strength"] = strength
+    if request.palette:
+        target_palette(request.palette, None, None)  # the colours' checks: #rrggbb, 2 to 256
+        body["color_image"] = _image(palette_png(request.palette))
+    return body
+
+
+def pixflux_body(request: ProviderRequest) -> dict[str, Any]:
+    """create-image-pixflux's body for one image, without its seed (the caller adds it per request)."""
+    body: dict[str, Any] = {"description": request.prompt,
+                            "image_size": {"width": request.size[0], "height": request.size[1]},
+                            "no_background": not request.keep_background}
+    if request.init_image is not None:
+        if _png_size(request.init_image) != tuple(request.size):
+            width, height = _png_size(request.init_image)
+            raise ProviderError(f"the init image is {width}x{height} px and the canvas {request.size[0]}x{request.size[1]}: "
+                                f"{PIXFLUX_MODEL} takes it only at the canvas's size")
+        body["init_image"] = _image(request.init_image.png, PIXFLUX_SIDE[1])
+        if request.init_strength is not None:
+            low, high = PIXFLUX_INIT_STRENGTH
+            if not low <= request.init_strength <= high:
+                raise ProviderError(f"init strength {request.init_strength}: {PIXFLUX_MODEL} takes {low} to {high}")
+            body["init_image_strength"] = int(request.init_strength)
+    if request.text_guidance is not None:
+        low_g, high_g = PIXFLUX_TEXT_GUIDANCE
+        if not low_g <= request.text_guidance <= high_g:
+            raise ProviderError(f"text guidance {request.text_guidance:g}: {PIXFLUX_MODEL} takes {low_g:g} to {high_g:g}")
+        body["text_guidance_scale"] = float(request.text_guidance)
+    if request.palette:
+        target_palette(request.palette, None, None)
+        body["color_image"] = _image(palette_png(request.palette))
+    return body
+
+
+def pixflux_refusal(size: tuple[int, int]) -> str | None:
+    """Why create-image-pixflux can't take `size`, or None."""
+    width, height = size
+    low, high = PIXFLUX_SIDE
+    least, most = PIXFLUX_AREA
+    rule = (f"{PIXFLUX_MODEL} takes each side {low} to {high} px, an area from 32x32 to 400x400 ({least} to {most} px), even "
+            f"sides, and multiples of 4 above 150x150 ({PIXFLUX_STEP_4_ABOVE} px) of area")
+    area = width * height
+    step = 4 if area > PIXFLUX_STEP_4_ABOVE else 2
+    if (min(width, height) < low or max(width, height) > high or not least <= area <= most
+            or width % step or height % step):
+        return f"{width}x{height} px: {rule}"
+    return None
+
+
+def pixflux_fit(wanted: tuple[int, int]) -> tuple[int, int]:
+    """The size nearest `wanted` that create-image-pixflux takes, at about its aspect."""
+    width, height = (float(max(1, v)) for v in wanted)
+    low, high = PIXFLUX_SIDE
+    least, most = PIXFLUX_AREA
+    scale = min(1.0, high / max(width, height), math.sqrt(most / (width * height)))
+    if width * height * scale * scale < least:
+        scale = math.sqrt(least / (width * height))
+    width, height = width * scale, height * scale
+    for step in (2, 4):
+        fitted = [min(high - high % step, max(low, step * round(side / step))) for side in (width, height)]
+        while fitted[0] * fitted[1] > most:  # rounding up may pass the most: take a step off the longer side
+            longer = 0 if fitted[0] >= fitted[1] else 1
+            fitted[longer] -= step
+        while fitted[0] * fitted[1] < least:
+            shorter = 0 if fitted[0] <= fitted[1] else 1
+            fitted[shorter] += step
+        if pixflux_refusal((fitted[0], fitted[1])) is None:
+            return fitted[0], fitted[1]
+    return 400, 400
+
+
+def palette_png(colours: tuple[str, ...] | list[str]) -> bytes:
+    """A PNG of one opaque pixel a colour (`#rrggbb`), in a row: bitforge's `color_image`, its forced palette."""
+    row = b"\x00" + b"".join(bytes.fromhex(c.lstrip("#")) for c in colours)  # filter type 0, then RGB
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+    header = struct.pack(">IIBBBBB", len(colours), 1, 8, 2, 0, 0, 0)  # width, height 1, 8-bit RGB
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(row)) + chunk(b"IEND", b"")
+
+
+def _add(total: float | None, more: float | None) -> float | None:
+    """A charge summed over requests; None while none was reported."""
+    if more is None:
+        return total
+    return round((total or 0.0) + float(more), 6)
+
+
 # --- jobs and charges ---------------------------------------------------------------------------------------------
 
 class _Done:
@@ -474,10 +846,10 @@ def _refusal(what: str, status: int, answer: Any) -> str:
 
 # --- images -------------------------------------------------------------------------------------------------------
 
-def _image(png: bytes) -> dict[str, str]:
+def _image(png: bytes, most: int = MAX_PX) -> dict[str, str]:
     width, height = _png_size(InputImage("image", png))
-    if max(width, height) > MAX_PX:
-        raise ProviderError(f"an image of {width}x{height} px: PixelLab takes at most {MAX_PX}x{MAX_PX}")
+    if max(width, height) > most:
+        raise ProviderError(f"an image of {width}x{height} px: PixelLab takes at most {most}x{most}")
     return {"type": "base64", "base64": base64.b64encode(png).decode("ascii"), "format": "png"}
 
 

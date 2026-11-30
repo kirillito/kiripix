@@ -393,6 +393,9 @@ class PickInput(_AssetInput):
     emotion: str | None = Field(None, description="A portrait's emotion: pick that emotion's Variant (`import --emotion`, "
                                                   "made on the portrait's current neutral Source) as the emotion's image, "
                                                   "instead of the neutral Source.")
+    allow_empty: bool = Field(False, description="Pick a Variant marked empty all the same: one a Provider's call gave with "
+                                                 "next to nothing opaque (`gen.variant_empty`); refused without it "
+                                                 "(`pick.variant_empty`).")
 
 
 class PickData(BaseModel):
@@ -427,7 +430,8 @@ class PickData(BaseModel):
 
 @command(
     "pick",
-    summary="Pick one of an Asset's Variants as its Source (records the Pick Decision).",
+    summary="Pick one of an Asset's Variants as its Source (records the Pick Decision). A Variant a Provider's call gave "
+            "empty is refused without --allow-empty.",
     input=PickInput,
     output=PickData,
     kind="writing",
@@ -438,6 +442,11 @@ class PickData(BaseModel):
 def pick(arguments: PickInput, context: Context) -> Outcome[PickData]:
     project = find_project(context.cwd)
     asset = load_asset(project, arguments.asset)
+    if not arguments.allow_empty:
+        named = " ".join(f"--{name} {value}" for name, value in (
+            ("look", arguments.look), ("loop", arguments.loop), ("frame", arguments.frame), ("state", arguments.state),
+            ("emotion", arguments.emotion)) if value is not None)
+        sources.refuse_empty(asset, arguments.variant, f"kiripix pick {asset.id} {arguments.variant} {named}".rstrip())
     if sources.takes_sheets(asset):  # a sprite's image candidate becomes a one-direction sheet (ticket 0390)
         if (arguments.state, arguments.emotion, arguments.look, arguments.loop, arguments.frame) != (None,) * 5:
             raise fail("pick.sprite_alone", "a sprite's pick takes only the candidate: --state, --emotion, --look, --loop and "

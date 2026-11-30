@@ -20,8 +20,9 @@ from kiripix.core.hashing import HashCache
 from kiripix.core.memory import Memory
 from kiripix.core.notes import live_notes
 from kiripix.core.project import Project
+from kiripix.core import sources
 from kiripix.core.project_checks import run_project_checks
-from kiripix.recipes.base import StageSpec
+from kiripix.recipes.base import PICK, StageSpec
 
 StopType = Literal["review", "input", "finding"]
 
@@ -46,6 +47,13 @@ class QueueNote(BaseModel):
     text: str
 
 
+class EmptyVariant(BaseModel):
+    """A Variant a Provider's call gave with next to nothing opaque (ticket 0412): `pick` refuses it without --allow-empty."""
+
+    variant: str
+    opaque: float = Field(description="The share of its pixels with alpha > 0, 0 to 1.")
+
+
 class QueueStop(BaseModel):
     asset: str
     kind: str
@@ -59,6 +67,9 @@ class QueueStop(BaseModel):
     severity: str | None = Field(None, description="For a finding: error or warning.")
     position: Position | None = Field(None, description="For a finding: where it is.")
     notes: list[QueueNote] = Field(default_factory=list, description="The Stage's live hand-over notes, oldest first.")
+    empty_variants: list[EmptyVariant] = Field(
+        default_factory=list, description="For a `gen.variant_empty` stop (ticket 0412): the Source's Variants marked "
+                                          "empty, while the Asset has no Pick, so the Owner doesn't pick one unseen.")
 
 
 class Fix(BaseModel):
@@ -238,4 +249,27 @@ def _asset_queue(project: Project, asset: Asset, cache: HashCache, project_findi
         stops.append(stop(stage, "finding", reason=found.message, owner_action=found.owner_action, code=found.code,
                           severity=found.severity, position=position))
     stops.sort(key=lambda s: (stages.index(s.stage) if s.stage in stages else len(stages)))  # stable: errors stay first
+    empty = _unpicked_empty(graph)
+    if empty:
+        pick_stage, empties = empty
+        names = ", ".join(f"{e.variant} ({e.opaque:.1%} opaque)" for e in empties)
+        stops.append(stop(pick_stage, "finding", code="gen.variant_empty", severity="warning",
+                          position=Position(asset=asset.id, stage=pick_stage),
+                          reason=f"{len(empties)} Variant(s) came back empty from a Provider's call: {names}",
+                          owner_action=f"Pick another Variant (kiripix show {asset.id}), or paint again; for PixelLab, "
+                                       "with gen --keep-background", empty_variants=empties))
+        stops.sort(key=lambda s: (stages.index(s.stage) if s.stage in stages else len(stages)))
     return stops, fixes
+
+
+def _unpicked_empty(graph: AssetGraph) -> tuple[str, list[EmptyVariant]] | None:
+    """The Stage that takes the Pick and the Source's Variants marked empty (ticket 0412), while the Asset has no Pick: a
+    stop until the Owner picks (an empty one too, with `pick --allow-empty`). None when there is nothing to show."""
+    if not sources.takes_pick(graph):
+        return None
+    empty = sources.empty_variants(graph.asset)
+    found = [EmptyVariant(variant=name, opaque=empty[name]) for name in sorted(sources.variants(graph.asset)) if name in empty]
+    if not found or sources.picked(graph) is not None:
+        return None
+    pick_stage = next(s.name for s in graph.kind.stages if any(d.name == PICK.name for d in s.decisions))
+    return pick_stage, found

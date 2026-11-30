@@ -53,7 +53,7 @@ def find_project(start: Path) -> Project:
     return Project(root, load_project_settings(root / PROJECT_FILE))
 
 
-PROJECT_TEMPLATE = """schema_version = 15
+PROJECT_TEMPLATE = """schema_version = 17
 
 [project]
 name = "{name}"
@@ -166,11 +166,14 @@ light_tilt = 35                # and toward the camera
 # library = ["chargen/library.toml", "chargen/bases", "chargen/parts"]   # a change to any makes those Models stale
 
 [providers]
-default = "import"             # import | openai: the Provider `kiripix gen` uses (`--provider` overrides it)
+default = "import"             # import | openai | pixellab: the Provider `kiripix gen` uses (`--provider` overrides it)
 budget_usd_month = 20          # hard cap: `gen` refuses a call whose estimate would take the month past it
+# pixellab_generations_month = 2000   # PixelLab's plan: its calls count against these, not budget_usd_month
+# pixellab_plan_since = "2026-11-28"  # the plan's first day (UTC); PixelLab's earlier lines count in USD
 approve = "each"               # each: `gen` writes a pending call for `kiripix approve <id>`; none: `gen` sends at once
 max_images_per_call = 4
 max_calls_per_day = 20         # counted from the cost ledger, .kiripix/cost.jsonl
+empty_below = 0.01             # an image under this share of opaque pixels is marked empty; `pick` refuses it
 
 # [providers.openai]           # the key is OPENAI_API_KEY in this Project's .env (git-ignored), never here
 # model = "gpt-image-2.6-sunburst"

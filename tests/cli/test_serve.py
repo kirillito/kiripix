@@ -222,6 +222,7 @@ BODIES: dict[str, Callable[[list[str]], dict[str, Any]]] = {
     "note": lambda a: {"asset": a[1], "stage": a[2], "text": a[3]},
     "style-add": lambda a: {"asset": a[1]},
     "style-remove": lambda a: {"asset": a[1]},
+    "delete": lambda a: {"asset": a[1]},
     "queue": lambda a: {"match": a[2], "kind": a[4], "assets": [a[6]]},
     "assets": lambda a: {"match": a[2], "kind": a[4]},
     "district": lambda a: {"glob": a[1]},
@@ -300,7 +301,7 @@ def test_the_rest_response_equals_the_cli_json(project: Kiripix, tmp_path_factor
     arguments = SAMPLES[name](project)
     twin = tmp_path_factory.mktemp("twin") / "project"
     shutil.copytree(project.cwd, twin)  # the same Project, so each side starts from the same state
-    owner = name in {"accept", "palette-add", "ramps-add", "track", "style-add", "style-remove", "approve"}
+    owner = name in {"accept", "palette-add", "ramps-add", "track", "style-add", "style-remove", "approve", "delete"}
 
     expected = project.json(*arguments, owner=owner)
     with serving(twin) as running:
@@ -700,7 +701,7 @@ def test_the_file_route_stays_inside_the_project(project: Kiripix, server: Serve
 # The Commands with file inputs, and those inputs. Over REST each is a multipart part of the Command's own request.
 FILE_INPUTS: dict[str, list[str]] = {"override": ["png"], "import": ["file", "frames", "kit"], "mask-import": ["png"],
                                      "plate-import": ["png"], "extend": ["piece"], "new": ["from_parameters"],
-                                     "inbox": ["file"], "gen": ["reference"]}
+                                     "inbox": ["file"], "gen": ["reference", "init"]}
 
 
 def test_every_file_input_has_a_multipart_test(server: Server) -> None:
@@ -759,6 +760,31 @@ def test_gen_references_as_repeated_parts_equal_the_cli_json(project: Kiripix,
     roots = [str(project.cwd), str(twin), str(project.cwd.resolve()), str(twin.resolve())]
     assert reply.status == 200 and reply.headers["x-kiripix-exit-code"] == "0"
     assert len(reply.json["data"]["variants"]) == 1
+    assert _normal(reply.json, roots) == _normal(expected, roots)
+    assert left == []
+
+
+def test_gen_init_as_a_part_equals_the_cli_json(project: Kiripix, tmp_path_factory: pytest.TempPathFactory) -> None:
+    """`gen --init` over REST (ticket 0415): the init image is a part of its own, sent to pixflux as the CLI sends it."""
+    from test_pixellab import pixellab
+
+    pixellab(project)
+    save_image(project.cwd / "gate.png", (48, 40), (120, 80, 40, 255))
+    twin = tmp_path_factory.mktemp("twin") / "project"
+    shutil.copytree(project.cwd, twin)
+    temp = tmp_path_factory.mktemp("server_temp")
+
+    model = ("--provider", "pixellab", "--model", "pixflux")
+    expected = project.json("gen", "prop.bench", *model, "--prompt", "open", "--init", "gate.png", "--seed", "1")
+    body = {"asset": "prop.bench", "provider": "pixellab", "model": "pixflux", "prompt": "open", "init": "gate.png",
+            "seed": 1}
+    with serving(twin, temp=temp) as running:
+        reply = running.call("/api/gen", parts=_as_parts(project, "gen", body))
+        left = list(temp.iterdir())
+
+    roots = [str(project.cwd), str(twin), str(project.cwd.resolve()), str(twin.resolve())]
+    assert reply.status == 200 and reply.headers["x-kiripix-exit-code"] == "0"
+    assert reply.json["data"]["size"] == "48x40"
     assert _normal(reply.json, roots) == _normal(expected, roots)
     assert left == []
 

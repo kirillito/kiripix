@@ -153,6 +153,19 @@ def test_a_state_takes_a_canvas(project: Kiripix) -> None:
     assert post["body"]["override_frame_size"] == {"width": 64, "height": 64}
 
 
+def test_a_state_is_estimated_at_what_the_ledger_charged(project: Kiripix) -> None:
+    folder = sprite(project)
+    a_character(project, folder)
+    providers(project, approve="each")
+
+    small = project.json("gen", SPRITE, "--state", "swipe", "--prompt", "a swipe", "--canvas", "32", expect=3)
+    large = project.json("gen", SPRITE, "--state", "perch", "--prompt", "perches", "--canvas", "256", expect=3)
+
+    # 10 generations at a 32 px canvas (the art Project's ledger, 2026-11-29); the larger tiers scaled by the same ratio
+    assert small["data"]["pending"]["estimated_usd"] == round(10 * 0.0173, 6)
+    assert large["data"]["pending"]["estimated_usd"] == round(27 * 0.0173, 6)
+
+
 def test_a_clip_by_rig_is_one_pending_call_of_four_jobs_and_approve_sends_them_all(project: Kiripix) -> None:
     folder = sprite(project)
     a_character(project, folder)
@@ -167,7 +180,9 @@ def test_a_clip_by_rig_is_one_pending_call_of_four_jobs_and_approve_sends_them_a
     assert [j["direction"] for j in pending["jobs"]] == ["s", "s", "e", "e"]
     assert pending["jobs"][1]["needs"] == 0 and pending["jobs"][3]["needs"] == 2
     assert [j["endpoint"] for j in pending["jobs"][:2]] == ["estimate-custom-skeleton", "animate-with-skeleton-v3"]
-    assert pending["estimated_usd"] == round(sum(j["estimate_usd"] for j in pending["jobs"]), 6) == 0.044
+    # 1 generation for the rig and 3 for the motion, a direction, as the art Project's ledger charged them (0415)
+    assert pending["estimated_usd"] == round(sum(j["estimate_usd"] for j in pending["jobs"]), 6) == round(2 * 4 * 0.0173, 6)
+    assert pending["estimated_generations"] == 8
     assert [i["role"] for i in pending["inputs"]] == ["frame", "frame"] and pending["params"]["directions"] == ["s", "e"]
     before = ledger(project)  # the character's own call (a_character, sent at once)
     assert [line["operation"] for line in before] == ["create-character-v3"]
@@ -176,7 +191,7 @@ def test_a_clip_by_rig_is_one_pending_call_of_four_jobs_and_approve_sends_them_a
 
     sent = project.json("approve", waiting["data"]["call"], owner=True)["data"]["sent"]
 
-    # the charge, not the estimate: the fake bills the rig estimate $0.005 against the table's $0.006
+    # the charge, not the estimate: the fake bills $0.005 and $0.016 a direction against the table's 4 generations
     assert sent["sent"] is True and sent["clips"] == ["walk"] and sent["usd"] == 0.042 and sent["jobs"] == 4
     lines = ledger(project)[len(before):]
     assert [line["operation"] for line in lines] == ["estimate-custom-skeleton", "animate-with-skeleton-v3"] * 2
@@ -193,10 +208,11 @@ def test_a_clip_by_rig_is_one_pending_call_of_four_jobs_and_approve_sends_them_a
     month = project.json("cost", "--month")["data"]["months"][0]
     assert month["calls"] == 2  # the character call and this one: an operation's four jobs count once
 
-    waiting_frames = project.json("run", SPRITE, "frames", expect=2)  # w and n have no walk: never mirrored (0179)
-    assert {f["code"] for f in waiting_frames["findings"] if f["severity"] == "error"} == {"frames.direction_missing"}
+    # the clip records the directions asked for (0415), so w and n aren't missing; still never mirrored (0179)
+    built = project.json("run", SPRITE, "frames")
+    assert not [f for f in built["findings"] if f["code"] == "frames.direction_missing"]
     walk = next(c for c in frames_json(folder)["clips"] if c["name"] == "walk")
-    assert sorted(walk["directions"]) == ["e", "s"] and len(walk["directions"]["s"]) == 6
+    assert sorted(walk["directions"]) == ["e", "s"] and len(walk["directions"]["s"]) == 6 and walk["wanted"] == ["s", "e"]
 
 
 def test_a_job_that_fails_stops_the_rest_and_the_charge_is_recorded(project: Kiripix) -> None:
@@ -356,7 +372,7 @@ def test_motion_for_a_clip_already_held_is_a_new_name(project: Kiripix) -> None:
     walk = ("--clip", "walk", "--motion", "rig", "--directions", "s", "--prompt", "walks")
 
     first = project.json("gen", SPRITE, *walk)["data"]
-    project.json("run", SPRITE, "frames", expect=2)  # w, n and e have no walk: frames.direction_missing
+    project.json("run", SPRITE, "frames")  # w, n and e have no walk, and the clip asks only for s (0415)
     second = project.json("gen", SPRITE, *walk)["data"]
 
     assert first["clips"] == ["walk"] and second["clips"] == ["walk_2"]

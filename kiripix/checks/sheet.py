@@ -122,10 +122,12 @@ def check_frame_overflow(frames: list[SheetFrame], cell: tuple[int, int], fix: s
 
 
 def check_frame_count(frames: list[SheetFrame], expected: dict[str, int], fix: str,
-                      directions: list[str] | None = None) -> list[Finding]:
+                      directions: list[str] | None = None, own: dict[str, list[str]] | None = None) -> list[Finding]:
     """A clip and direction with a different number of frames than its clip says (`expected`, by clip name). With
-    `directions`, every expected clip must have frames in each of them, so a direction never rendered counts as 0."""
-    counts: dict[tuple[str, str], int] = {(clip, d): 0 for clip in expected for d in directions or []}
+    `directions`, every expected clip must have frames in each of them, so a direction never rendered counts as 0; `own`
+    gives a clip its own directions in place of them (a sprite clip with fewer, ticket 0415)."""
+    own = own or {}
+    counts: dict[tuple[str, str], int] = {(clip, d): 0 for clip in expected for d in own.get(clip, directions or [])}
     for f in frames:
         counts[(f.clip, f.direction)] = counts.get((f.clip, f.direction), 0) + 1
     findings: list[Finding] = []

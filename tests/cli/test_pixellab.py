@@ -32,7 +32,7 @@ def test_gen_through_pixellab_stores_its_candidates_and_the_charged_usd(project:
     assert data["sent"] is True and data["provider"] == "pixellab" and len(data["variants"]) == 2  # 4 candidates, 2 kept
     [line] = ledger(project)
     assert line["provider"] == "pixellab" and line["usd"] == 0.082 and line["estimated"] is False
-    assert line["images"] == 2 and line["prices_date"] == "2026-11-27" and line["outcome"] == "done"
+    assert line["images"] == 2 and line["prices_date"] == "2026-11-29" and line["outcome"] == "done"
     [logged] = [h for h in history(project, "prop/bench") if h.get("call") == data["call"]]
     assert logged["outcome"] == "done" and logged["variants"] == data["variants"]
     posts = [r for r in requests(project) if r["method"] == "POST"]

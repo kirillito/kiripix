@@ -241,7 +241,8 @@ def _check_sheet(run: StageRun, source: str) -> list[Finding]:
         for finding in blank:
             finding.severity = "warning"
     findings = (check_pivot_drift(frames, stationary, drift) + overflow
-                + check_frame_count(frames, expected, fix, list(document["directions"])) + blank)
+                + check_frame_count(frames, expected, fix, list(document["directions"]),
+                                    {str(c["name"]): list(c["wanted"]) for c in document["clips"] if "wanted" in c}) + blank)
     for finding in findings:
         if finding.position is None:
             finding.position = Position()
