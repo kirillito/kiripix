@@ -12,6 +12,12 @@ A `trim` Decision is a brush stroke, in target pixels, on one Layer's alpha: it 
 gives them back to the Plate (D1). It replays in order with the clicks. It changes no Runner call: the fill was made for
 the hole before trimming, and a trimmed pixel takes the fit image's colour in the Plate.
 
+A `polygon` Decision (ticket 0416) is an exact shape, in target pixels, edges included: a positive one adds every opaque
+pixel inside it, from the fit image, to the Layer (and may start one, as a positive click does), so its hole gets a fill
+of its own as an `add`'s does; a negative one sends those pixels back to the Plate, as a trim does. With a
+`colour_tolerance`, only the pixels farther than it (OKLab) from the colour at its `background` point count. It needs no
+segmentation.
+
 An `add` Decision is the opposite brush stroke: those pixels, taken from the fit image, join the Layer and leave the Plate
 (ticket 0087). It widens the hole, so the fill for it is a Runner call of its own. `min_piece` then sends every 8-connected
 piece of a Layer under that many pixels back to the Plate, after the replay and before the hole is filled; it moves no hole
@@ -51,6 +57,7 @@ from kiripix.ops import (
     mask_to_target,
     paint_stroke,
     partial_cells,
+    polygon_pick,
     recompose,
     remove_small_pieces,
 )
@@ -223,12 +230,63 @@ def add_decision() -> DecisionSpec:
     )
 
 
+_POINT = {"type": "array", "items": {"type": "integer", "minimum": 0}, "minItems": 2, "maxItems": 2}
+
+
+def _polygon_problem(data: dict[str, Any]) -> str | None:
+    if ("colour_tolerance" in data) != ("background" in data):
+        return "`colour_tolerance` and `background` go together: the tolerance is measured from the background's colour"
+    return None
+
+
+def polygon_decision() -> DecisionSpec:
+    return DecisionSpec(
+        name="polygon",
+        description="Lift an exact shape: `points` are at least three corners in target pixels, the polygon closes "
+                    "itself and its outline is included (as in `masks`). A positive polygon adds every opaque pixel "
+                    "inside it, taken from the fit image with full alpha, to the Layer, and may start a new Layer as a "
+                    "positive click does; a negative one sends those pixels back to the Plate. With `colour_tolerance` "
+                    "(an OKLab distance) and `background` ([x, y]), only the pixels farther than it from the colour at "
+                    "`background` count, so a rough polygon round a table leaves its floor behind. It replays in order "
+                    "with the clicks, boxes and brushes and needs no segmentation; a positive one changes the hole, so "
+                    "the Plate's fill can need a new Runner call: an unpinned fill needs `run --rerun` and lands in "
+                    "needs-review. A positive one can't be used with a `plate` Decision (nothing fills its hole there); "
+                    "a negative one can. Try it first: `kiripix probe polygon-preview <asset> <layer> x,y x,y x,y`.",
+        entry_schema={
+            "type": "object",
+            "properties": {
+                "layer": {"type": "string", "pattern": LAYER_ID},
+                "points": {"type": "array", "items": {"type": "array", "items": {"type": "integer"}, "minItems": 2,
+                                                       "maxItems": 2}, "minItems": 3},
+                "positive": {"type": "boolean"},
+                "colour_tolerance": {"type": "number", "minimum": 0, "maximum": 1},
+                "background": _POINT,
+            },
+            "required": ["layer", "points", "positive"],
+            "additionalProperties": False,
+        },
+        on_image=True,
+        problem=_polygon_problem,
+    )
+
+
+def polygon_region(fit: np.ndarray, data: dict[str, Any]) -> np.ndarray:
+    """The opaque pixels of the fit image a `polygon` Decision's `data` picks (the `polygon-preview` Probe's answer too)."""
+    background = data.get("background")
+    picked: np.ndarray = polygon_pick(fit, [(int(x), int(y)) for x, y in data["points"]],
+                                      None if background is None else (int(background[0]), int(background[1])),
+                                      float(data.get("colour_tolerance", 0.0)))
+    return picked & (fit[..., 3] == 255)
+
+
 def remove_decision() -> DecisionSpec:
     return DecisionSpec(
         name="remove",
         description="Remove a lifted Layer: its pixels go back to the Plate as if it had never been lifted, and its "
                     "earlier clicks and trims stop counting. A later positive click on the same Layer ID starts a new "
-                    "Layer. Its y-sort line and always-above flag in `place` stop counting too. Refused for a Layer "
+                    "Layer. Its y-sort line and always-above flag in `place` stop counting too, and the line isn't "
+                    "exported (`marker.ysort_no_layer` warns). They name the Layer's ID, not one lift of it: lifted again "
+                    "under the same ID, the Layer is sorted by them again. Refused for a Layer "
                     "already exported to the game (its ID is frozen). Undo brings the Layer back.",
         entry_schema={
             "type": "object",
@@ -239,7 +297,8 @@ def remove_decision() -> DecisionSpec:
     )
 
 
-DECISIONS = (PLATE, click_decision(), layer_box_decision(), trim_decision(), add_decision(), remove_decision())
+DECISIONS = (PLATE, click_decision(), layer_box_decision(), trim_decision(), add_decision(), polygon_decision(),
+             remove_decision())
 
 
 def plate_hash(run: StageRun) -> str | None:
@@ -266,7 +325,7 @@ def _plate_needs_input(run: StageRun, png_hash: str) -> NeedsInput | None:
 
 
 def _lifting(run: StageRun) -> tuple[CurrentDecision, ...]:
-    return tuple(d for d in run.decisions if d.name in ("click", "box", "trim", "add", "remove"))
+    return tuple(d for d in run.decisions if d.name in ("click", "box", "polygon", "trim", "add", "remove"))
 
 
 def _relevant(run: StageRun) -> tuple[CurrentDecision, ...]:
@@ -282,14 +341,19 @@ def _relevant(run: StageRun) -> tuple[CurrentDecision, ...]:
     return tuple(kept)
 
 
+def _lifts(decision: CurrentDecision) -> bool:
+    """Whether the Decision can start a Layer: a positive click, box or polygon."""
+    return decision.name in ("click", "box", "polygon") and bool(decision.data["positive"])
+
+
 def removed_layers(run: StageRun) -> list[str]:
-    """The Layers a `remove` took out and no later positive click lifted again, in order of removal."""
+    """The Layers a `remove` took out and no later positive click, box or polygon lifted again, in order of removal."""
     gone: dict[str, None] = {}
     for decision in _lifting(run):
         layer = str(decision.data["layer"])
         if decision.name == "remove":
             gone[layer] = None
-        elif decision.name in ("click", "box") and decision.data["positive"]:
+        elif _lifts(decision):
             gone.pop(layer, None)
     return list(gone)
 
@@ -307,7 +371,7 @@ def needs_input(run: StageRun) -> NeedsInput | None:
             if layer not in lifted:
                 return NeedsInput(f"the remove of {layer} comes before any click lifted {layer}", owner_action=f"{undo}.")
             lifted.discard(layer)
-        elif decision.name in ("click", "box") and decision.data["positive"]:
+        elif _lifts(decision):
             lifted.add(layer)
     seen: set[str] = set()
     for group in click_groups(_relevant(run)):
@@ -317,6 +381,22 @@ def needs_input(run: StageRun) -> NeedsInput | None:
             if layer not in seen:
                 return NeedsInput(f"the {first.name} on {layer} comes before any click lifted {layer}",
                                   owner_action=f"{undo}.")
+            continue
+        if first.name == "polygon":
+            if not first.data["positive"] and layer not in seen:
+                return NeedsInput(f"the negative polygon on {layer} comes before anything lifted {layer}",
+                                  owner_action=f"{undo}.")
+            if first.data["positive"] and png_hash is not None:
+                # nothing fills its hole: the Plate image is the full image wherever the difference doesn't reach
+                return NeedsInput(f"the positive polygon on {layer} can't be used with a plate Decision, whose Plate "
+                                  f"image fills only the regions the full image and it differ in; click a region, or "
+                                  f"trim with a negative polygon", owner_action=f"{undo}.")
+            seen.add(layer)
+            background = first.data.get("background")
+            if background is not None and read is not None and not (
+                    int(background[0]) < read[0].width and int(background[1]) < read[0].height):
+                return NeedsInput(f"the polygon's background point ({background[0]}, {background[1]}) is outside the "
+                                  f"{read[0].width}x{read[0].height} fit image", owner_action=f"{undo}.")
             continue
         if not first.data["positive"] and layer not in seen:
             # A Layer has no source but its positive clicks, so there is nothing yet to take away from.
@@ -444,6 +524,18 @@ def _lift(run: StageRun, read: tuple[Grid, dict[str, Any]]) -> _Lift | None:
             if difference is None:
                 lifted.append(([{"add": layer, "radius": int(data["radius"]), "points": data["points"]}], stroke))
             continue
+        if group[0].name == "polygon":
+            data = group[0].data
+            region = polygon_region(fit, data)
+            if not data["positive"]:
+                lift.layers[layer] = lift.layers[layer] & ~region
+                continue
+            lift.layers[layer] = lift.layers.get(layer, np.zeros_like(opaque)) | region
+            if difference is None:
+                lifted.append(([{"polygon": layer, **{key: data[key] for key in ("points", "colour_tolerance",
+                                                                                 "background") if key in data}}],
+                               region))
+            continue
         positive = bool(group[0].data["positive"])
         if difference is not None:  # one click names a connected region
             alpha = grow_where_partial(_region_at(run, difference, int(group[0].data["x"]), int(group[0].data["y"])),
@@ -491,10 +583,10 @@ def runner_calls(run: StageRun) -> list[RunnerCall]:
     if read is None or not source.is_file() or not (run.upstream["fit"] / "fit.png").is_file() \
             or plate_hash(run) is not None or needs_input(run) is not None:  # a Plate image: no Runner call
         return []
+    if not _relevant(run):
+        return []
     segmentations = [lift_call(group, read[0], source) for group in click_groups(_relevant(run))
                      if group[0].name in ("click", "box")]
-    if not segmentations:
-        return []
     lift = _lift(run, read)
     if lift is None:
         return segmentations

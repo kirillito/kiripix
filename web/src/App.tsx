@@ -40,7 +40,7 @@ import { NORMALS_STAGE, NormalsPanel } from "./normalsScreen";
 import { LOOKS_DECISION, LOOKS_STAGE, LooksPanel, roomImageOf } from "./lookScreen";
 import { LOOPS_DECISION, LOOPS_STAGE, LoopsPanel } from "./loopScreen";
 import { ambiguousCells } from "./markerTool";
-import { ABOVE_DECISION, LINK_DECISION, PLACE_DECISION, PlacePanel, REACH_STAGE, ReachPanel } from "./roomScreens";
+import { ABOVE_DECISION, LINK_DECISION, MARKER_REMOVE_DECISION, PLACE_DECISION, PlacePanel, REACH_STAGE, ReachPanel } from "./roomScreens";
 import {
   FOOTPRINT_DECISION,
   FootprintPanel,
@@ -680,6 +680,14 @@ export function App() {
     (layer: string, above: boolean) => {
       const decision = JSON.stringify({ decision: ABOVE_DECISION, data: { layer, above } });
       void perform(() => call("decide", { asset, stage: current, decision }), "Setting the sort side");
+    },
+    [asset, current, perform],
+  );
+  // Take a Marker away (ticket 0417): one `remove` Decision; an exported Marker is refused, and the finding shows why.
+  const removeMarker = useCallback(
+    (id: string) => {
+      const decision = JSON.stringify({ decision: MARKER_REMOVE_DECISION, data: { id } });
+      void perform(() => call("decide", { asset, stage: current, decision }), `Removing ${id}`);
     },
     [asset, current, perform],
   );
@@ -1440,6 +1448,7 @@ export function App() {
                 decide={decideMarker}
                 decideLink={decideLink}
                 decideAbove={decideAbove}
+                removeMarker={removeMarker}
                 disabled={busy}
               />
             )}

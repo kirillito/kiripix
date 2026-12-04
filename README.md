@@ -131,7 +131,9 @@ kiripix check room.queen_west_alley
 
 **6. Lift Layers, paint Masks, place Markers.** These Stages take clicks, brushes and polygons, which are easiest in
 the UI (`kiripix ui`). From the terminal, each one is a Decision (`kiripix decide`). The Probes answer "what would this
-click do?" without recording anything: `kiripix probe segment-preview room.queen_west_alley 120,200`. You can bring in a
+click do?" without recording anything: `kiripix probe segment-preview room.queen_west_alley 120,200`. An object with a
+clean outline (a counter, a table, a door frame) lifts best as a polygon you draw, with no segmentation; try it with
+`kiripix probe polygon-preview room.queen_west_alley counter 40,90 120,90 120,130 40,130`. You can bring in a
 painted Mask or Plate whole with `mask-import` or `plate-import`.
 
 **7. Export.** When every Stage is `done`, `kiripix export room.queen_west_alley` writes these into your Godot project:
@@ -478,7 +480,7 @@ once. `status`, `run`, `check`, `export`, `queue` and `stats` take `--match <glo
 | `kiripix note <asset> <stage> "<text>"` | Write a hand-over note: why a pass stopped and what is left. It isn't a Decision. |
 | `kiripix check <asset>` / `--all` / `--match G` | Run the Checks of every built Stage and list the findings, including which Stages are out of date. `--all` adds the Project checks (those across Assets, such as Exit pairing and matching part ramps). |
 | `kiripix preview <asset> [--stage S] [--zoom N] [--overlay masks\|walkable\|reachable\|layers\|lit] [--layer L] [--region x,y,w,h] [--grid N] [--brighten F]` | Write a Stage's image to `.kiripix/previews/` at a whole-number zoom (default 4, nearest neighbour) and print its path. Defaults to the last done Stage with an image. |
-| `kiripix probe <name> <asset> [ARGS]` | A read-only question that records nothing: `segment-preview` (clicks or a box), `click-preview`, `flood-preview`, `look-difference`, `layer-stats`, `reach`, `style`, `half-cells`, `inspect <file>`. The Runner-backed ones are fast only through `kiripix serve`, which keeps the Runners warm. |
+| `kiripix probe <name> <asset> [ARGS]` | A read-only question that records nothing: `segment-preview` (clicks or a box), `click-preview`, `flood-preview`, `polygon-preview` (a Layer's polygon), `look-difference`, `layer-stats`, `reach`, `style`, `half-cells`, `inspect <file>`. The Runner-backed ones are fast only through `kiripix serve`, which keeps the Runners warm. |
 | `kiripix area-settle <room> <area> [--dry-run]` | Settle an area's half-covered cells by majority, as `masks` Decisions. |
 | `kiripix cast-sheet <asset,...> [--clips C] [--directions D] [--frames N] [--scale N] [--snapshots]` | A Probe: several characters or sprites side by side, each at its pivot on one ground line, to `.kiripix/previews/`. |
 | `kiripix snapshot <asset,...> --label L` / `--list` / `--drop L` | Keep characters' or sprites' built sheets under a label, for `cast-sheet --snapshots`. |

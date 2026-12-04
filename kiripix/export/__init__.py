@@ -35,6 +35,7 @@ from kiripix.export.checks import (
     exits_naming,
     frozen_findings,
     frozen_layer_findings,
+    frozen_marker_findings,
     frozen_loop_findings,
     emotion_freeze_findings,
     loop_edit_findings,
@@ -545,5 +546,5 @@ def export_command(project: Project, asset: Asset, cache: HashCache, states: lis
 
 
 __all__ = ["EXPORT_STAGE", "EXPORTERS", "ExportOptions", "ExportResult", "ExportRun", "PruneResult", "export_assets",
-           "export_command", "export_stamp", "ExitPairing", "exit_pairings", "export_pending", "frozen_findings", "frozen_layer_findings", "frozen_loop_findings", "loop_edit_findings", "state_edit_findings", "emotion_freeze_findings", "install_driver", "merge_files", "pairing_findings",
+           "export_command", "export_stamp", "ExitPairing", "exit_pairings", "export_pending", "frozen_findings", "frozen_layer_findings", "frozen_marker_findings", "frozen_loop_findings", "loop_edit_findings", "state_edit_findings", "emotion_freeze_findings", "install_driver", "merge_files", "pairing_findings",
            "apply_repairs", "exported_manifest", "plan_repairs", "prune_assets", "resolve_target"]

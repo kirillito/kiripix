@@ -148,6 +148,26 @@ def fill_polygon(mask: BoolMask, points: Sequence[tuple[int, int]], erase: bool 
     return result
 
 
+def polygon_pick(rgba: U8, points: Sequence[tuple[int, int]], background: tuple[int, int] | None = None,
+                 tolerance: float = 0.0) -> BoolMask:
+    """The pixels of `rgba` a polygon picks: those `fill_polygon` fills (edges included). With `background`, a point
+    (x, y) of the image, only the picked pixels farther than `tolerance` (OKLab distance) from that pixel's colour are
+    kept, so a rough polygon round an object leaves the floor behind it. Alpha is not looked at."""
+    height, width = rgba.shape[:2]
+    picked = fill_polygon(np.zeros((height, width), dtype=np.bool_), points)
+    if background is None:
+        return picked
+    x, y = background
+    if not (0 <= x < width and 0 <= y < height):
+        raise ValueError(f"the background point ({x}, {y}) is outside the {width}x{height} image")
+    if tolerance < 0:
+        raise ValueError("the colour tolerance can't be negative")
+    lab = srgb_to_oklab(rgba[..., :3])
+    far: BoolMask = np.linalg.norm(lab - lab[y, x], axis=-1) > tolerance
+    result: BoolMask = picked & far
+    return result
+
+
 def split_painted(rgba: U8, colours: Sequence[tuple[RGB, Sequence[str]]]) -> dict[str, BoolMask]:
     """Split a painted colour image into binary Masks.
 

@@ -29,7 +29,7 @@ from kiripix.core import snapshots
 from kiripix.core.cast import Figure, NothingToDraw, cast_sheet, read_colours
 from kiripix.core.errors import ExitCode, fail
 from kiripix.core.file_inspect import inspect_file
-from kiripix.core.layer_stats import layer_stats, piece_numbers
+from kiripix.core.layer_stats import layer_stats, piece_numbers, polygon_preview
 from kiripix.core.look_probe import look_difference
 from kiripix.core.mask_cells import half_cells
 from kiripix.core.project import Project, find_project
@@ -49,7 +49,7 @@ class ProbeInput(BaseModel):
     args: list[str] = Field([], description="The Probe's own arguments. segment-preview takes clicks in target pixels: "
                                             "x,y for a positive one and x,y,neg for a negative one, as does click-preview; or one box, x0,y0,x1,y1, "
                                             "the pixels from (x0, y0) to (x1, y1) both included. flood-preview takes "
-                                            "x,y,tolerance, one or more. look-difference takes a Look, x0,y0,x1,y1, then an optional tolerance and specks count. layer-stats, reach and style take none. inspect takes one file name; half-cells one Mask's name.")
+                                            "x,y,tolerance, one or more. look-difference takes a Look, x0,y0,x1,y1, then an optional tolerance and specks count. polygon-preview takes a Layer ID, then the polygon's corners x,y (three or more), then optionally neg, tolerance=T and background=x,y. layer-stats, reach and style take none. inspect takes one file name; half-cells one Mask's name.")
     cpu: bool = Field(False, description="Run any Runner on the CPU, without the GPU lock.")
     summary: bool = Field(False, description="Leave `runs` out of a Mask answer; `pixels` and `box` stay.")
 
@@ -206,6 +206,56 @@ def _layer_stats(asset: Asset, arguments: ProbeInput, context: Context) -> dict[
     if arguments.args:
         raise fail("input.invalid", "layer-stats takes no arguments", fix=f"kiripix probe layer-stats {asset.id}")
     return layer_stats(find_project(context.cwd), asset)
+
+
+def _polygon_data(asset: Asset, args: list[str]) -> tuple[str, dict[str, Any]]:
+    """A `polygon` Decision's `data` from the polygon-preview arguments: <layer> x,y x,y x,y [neg] [tolerance=T
+    background=x,y]."""
+    example = f"kiripix probe polygon-preview {asset.id} lamp 10,10 20,10 20,20"
+
+    def point(text: str) -> list[int]:
+        parts = text.split(",")
+        if len(parts) != 2 or not all(part.isdecimal() for part in parts):
+            raise fail("input.invalid", f"'{text}' isn't a point: give x,y in target pixels", fix=example)
+        return [int(parts[0]), int(parts[1])]
+
+    if not args:
+        raise fail("input.invalid", "polygon-preview needs a Layer ID and three corners or more", fix=example)
+    layer, points = args[0], []
+    data: dict[str, Any] = {"layer": layer, "positive": True}
+    for text in args[1:]:
+        if text == "neg":
+            data["positive"] = False
+        elif text.startswith("tolerance="):
+            try:
+                tolerance = float(text.removeprefix("tolerance="))
+            except ValueError:
+                raise fail("input.invalid", f"'{text}' isn't a tolerance: give tolerance=0.04", fix=example) from None
+            if not 0 <= tolerance <= 1:
+                raise fail("input.invalid", f"'{text}' is outside 0 to 1, which the polygon Decision takes", fix=example)
+            data["colour_tolerance"] = tolerance
+        elif text.startswith("background="):
+            data["background"] = point(text.removeprefix("background="))
+        else:
+            points.append(point(text))
+    if len(points) < 3:
+        raise fail("input.invalid", f"a polygon needs three corners or more, got {len(points)}", fix=example)
+    data["points"] = points
+    if ("colour_tolerance" in data) != ("background" in data):
+        raise fail("input.invalid", "tolerance= and background= go together: the tolerance is measured from the "
+                   "background's colour", fix=f"{example} tolerance=0.04 background=2,2")
+    return layer, data
+
+
+@probe("polygon-preview", summary="What a `polygon` Decision on a Layer would do: the pixels it picks (with tolerance= and "
+                                  "background=, those not near the background's colour) and the Layer as it would be "
+                                  "after it, from the Layer as built.")
+def _polygon_preview(asset: Asset, arguments: ProbeInput, context: Context) -> dict[str, Any]:
+    layer, data = _polygon_data(asset, arguments.args)
+    picked, after = polygon_preview(find_project(context.cwd), asset, layer, data)
+    answer = _mask_answer(after, arguments)
+    answer["pieces"] = piece_numbers(after)
+    return {"layer": layer, "positive": data["positive"], "picked": _mask_answer(picked, arguments), "after": answer}
 
 
 @probe("reach", summary="What the reach Stage would report from the Masks as built (one awaiting review too) and the Markers "

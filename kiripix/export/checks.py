@@ -216,6 +216,13 @@ def frozen_layer_findings(project: Project, asset: Asset, layers: list[str]) -> 
     return _frozen_by_decision(project, asset, "Layer", "layers", layers, "removed", lambda m: m.ids.layers)
 
 
+def frozen_marker_findings(project: Project, asset: Asset, markers: list[str]) -> list[Finding]:
+    """An error for each of `markers` the game's Manifest lists, a Look's Marker too: a `remove` of it on `place` is
+    refused before it is recorded (ticket 0417). A y-sort line makes no node, so it is never listed."""
+    return _frozen_by_decision(project, asset, "Marker", "place", markers, "removed",
+                               lambda m: [*m.ids.markers, *m.ids.look_markers])
+
+
 def frozen_loop_findings(project: Project, asset: Asset, loops: list[str]) -> list[Finding]:
     """An error for each of `loops` the game's Manifest lists: a `remove` or `rename` of it is refused before it is
     recorded."""

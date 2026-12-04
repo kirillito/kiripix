@@ -97,7 +97,8 @@ from kiripix.recipes.layers import (
     run_layers,
     runner_calls as layers_runner_calls,
 )
-from kiripix.recipes.layers import LAYER_ID, LAYERS_FILE, layer_file, read_layer_files, read_layers, read_removed
+from kiripix.recipes.layers import (LAYER_ID, LAYERS_FILE, layer_file, polygon_region, read_layer_files, read_layers,
+                                     read_removed)
 from kiripix.recipes.kit_record import KIT_GLOB, KIT_REVIEW_REASON, kits_moved
 from kiripix.recipes.looks import (
     CHECKS as LOOK_CHECKS,
@@ -723,11 +724,30 @@ def _snapped(data: dict[str, Any]) -> dict[str, Any]:
 
 
 def _current_markers(decisions: tuple[CurrentDecision, ...]) -> list[dict[str, Any]]:
+    """The Markers the `marker` Decisions placed, in order of first placing; a `remove` takes away every Marker of its ID
+    placed before it, and a later `marker` of that ID places it afresh (ticket 0417)."""
     markers: dict[tuple[str, str], dict[str, Any]] = {}
     for decision in decisions:
         if decision.name == "marker":
             markers[str(decision.data["id"]), str(decision.data["type"])] = _snapped(decision.data)  # a move keeps its first place
+        elif decision.name == "remove":
+            markers = {key: marker for key, marker in markers.items() if key[0] != decision.data["id"]}
     return list(markers.values())
+
+
+def _place_needs_input(run: StageRun) -> NeedsInput | None:
+    """A `remove` of a Marker ID no earlier `marker` Decision placed (or a remove of it already took away)."""
+    placed: set[str] = set()
+    for decision in run.decisions:
+        if decision.name == "marker":
+            placed.add(str(decision.data["id"]))
+        elif decision.name == "remove":
+            marker_id = str(decision.data["id"])
+            if marker_id not in placed:
+                return NeedsInput(f"the remove of {marker_id} comes before any Marker {marker_id} was placed",
+                                  owner_action=f"Undo it: kiripix undo {run.asset_id} place.")
+            placed.discard(marker_id)
+    return None
 
 
 _LINK_KIND = "^[a-z][a-z0-9_]*$"
@@ -772,6 +792,22 @@ def _current_links(decisions: tuple[CurrentDecision, ...]) -> list[dict[str, Any
 def _markers_and_links(decisions: tuple[CurrentDecision, ...]) -> list[dict[str, Any]]:
     """For `show` and the freeze: the Markers, then each Link as a Marker of type `link`."""
     return [*_current_markers(decisions), *({"type": "link", **link} for link in _current_links(decisions))]
+
+
+def _marker_remove_decision() -> DecisionSpec:
+    return DecisionSpec(
+        name="remove",
+        description="Take a Marker away: every Marker of this ID placed before it, of any type. A later marker "
+                    "Decision of the ID places it afresh, and undo brings it back. For a y-sort line whose Layer was "
+                    "removed (`marker.ysort_no_layer`) or any Marker no longer wanted. Refused for a Marker already "
+                    "exported to the game (its ID is frozen); a y-sort line makes no node, so its ID never is.",
+        entry_schema={
+            "type": "object",
+            "properties": {"id": {"type": "string", "pattern": _MARKER_ID}},
+            "required": ["id"],
+            "additionalProperties": False,
+        },
+    )
 
 
 def _above_decision() -> DecisionSpec:
@@ -868,9 +904,19 @@ def _read_markers(place_dir: Path, asset: str) -> tuple[list[dict[str, Any]], li
     return markers, sort
 
 
+def _placed_markers(run: StageRun, layers: list[str]) -> list[dict[str, Any]]:
+    """The current Markers, less each y-sort line naming a Layer the built `layers` output doesn't have (a removed one,
+    ticket 0417): it sorts nothing, so it isn't written or exported. A line is kept by its Layer's ID, not by one lift of
+    it, so a Layer lifted again under the same ID is sorted by its line again."""
+    built = set(layers)
+    return [marker for marker in _current_markers(run.decisions)
+            if marker["type"] != "ysort" or "layer" not in marker or marker["layer"] in built]
+
+
 def _place(run: StageRun) -> None:
-    sort = _sort_positions(run.decisions, _built_layers(run), _removed_layers(run))
-    built = {"schema_version": MARKERS_SCHEMA_VERSION, "markers": _current_markers(run.decisions),
+    layers = _built_layers(run)
+    sort = _sort_positions(run.decisions, layers, _removed_layers(run))
+    built = {"schema_version": MARKERS_SCHEMA_VERSION, "markers": _placed_markers(run, layers),
              "links": _current_links(run.decisions), "sort": [position.model_dump() for position in sort]}
     (run.output_dir / MARKERS_FILE).write_text(json.dumps(built, indent=2) + "\n", encoding="utf-8")
     if "walkable" not in _view_masks(run).derived:
@@ -923,6 +969,19 @@ def _check_sort(run: StageRun, markers: list[dict[str, Any]], sort: list[SortPos
                         f" px apart in y, more than half a tile ({tile / 2:g} px); it sorts at its mean y",
                 position=at,
                 owner_action=f"Level {marker['id']} if the whole of {marker['layer']} should sort at one line, or leave it.",
+            ))
+    for marker in _current_markers(run.decisions):  # dropped from markers.json; said here until it's placed again
+        if marker["type"] == "ysort" and marker.get("layer") in removed:
+            findings.append(Finding(
+                code="marker.ysort_no_layer",
+                severity="warning",
+                message=f"the ysort '{marker['id']}' names the Layer '{marker['layer']}', which was removed, so it sorts "
+                        "nothing and isn't exported",
+                position=Position(asset=asset, stage="place", x=int(marker["x"]), y=int(marker["y"])),
+                owner_action=f"Place {marker['id']} for the Layer's new ID (a marker Decision of the same ID with that "
+                             f"layer; `kiripix probe layer-stats {asset}` gives a ready line), or let it go: kiripix "
+                             f"decide {asset} place --decision "
+                             f"'{json.dumps({'decision': 'remove', 'data': {'id': marker['id']}})}'",
             ))
     sorted_by = {position.layer: position.marker for position in sort}
     for marker in lines:
@@ -2109,7 +2168,8 @@ ROOM = KindSpec(
         StageSpec(
             name="layers",
             description="Lifts foreground objects into named Layers and fills the Plate behind them: click an object "
-                        "(a Runner segments it, a Runner inpaints the hole, both pinned), widen with `grow`, trim a rim "
+                        "(a Runner segments it, a Runner inpaints the hole, both pinned), or draw its exact shape with a "
+                        "polygon (no segmentation), widen with `grow`, trim a rim "
                         "or add pixels with a brush, drop specks with `min_piece`. With no Decisions it is done, and the Plate is the fit image. Judge a lift "
                         "without looking: `kiripix probe layer-stats <asset>` gives each Layer's pixels, pieces "
                         "(with the pixels of any speck), holes, sort and a ready y-sort line.",
@@ -2124,14 +2184,15 @@ ROOM = KindSpec(
                 CheckSpec(code="layers.stale_size", description="The Plate is the fit image's size; when the fit changed "
                                                                 "size, the rest of the Check is skipped until a rebuild."),
             ),
-            owner_input="Clicks objects to lift out; trims a rim with a brush.",
+            owner_input="Clicks objects to lift out, or draws their polygons; trims a rim with a brush.",
             available_from="M1",
             image="plate.png",
             run=run_layers,
             needs_input=layers_needs_input,
             check=check_layers,
             runner_calls=layers_runner_calls,
-            layer_stats=LayerStatsHooks(read=read_layer_files, sort_stage="place", sort=_sort_positions, ysort=_ysort_line),
+            layer_stats=LayerStatsHooks(read=read_layer_files, sort_stage="place", sort=_sort_positions, ysort=_ysort_line,
+                                        polygon=polygon_region),
         ),
         StageSpec(
             name="masks",
@@ -2308,15 +2369,15 @@ ROOM = KindSpec(
         ),
         StageSpec(
             name="place",
-            version=4,  # 2: markers.json has `links` (ticket 0265); 3: schema 3, `look` on a Marker, and the Looks' walkable (0314);
-            # 4: schema 4, `one_way` on an Exit (0352)
+            version=5,  # 2: markers.json has `links` (ticket 0265); 3: schema 3, `look` on a Marker, and the Looks' walkable (0314);
+            # 4: schema 4, `one_way` on an Exit (0352); 5: no y-sort line of a removed Layer in markers.json (0417)
             description="Places Markers: Exits, Spawns, lights, emitters, areas (boxes), Links (two ends, for a hop, a "
                         "climb or a jump) and y-sort lines, one for each foreground Layer unless it is always above. A "
                         "light, an emitter or an interactable may belong to a Look (`look`). A Look with its own `solid` "
                         "gets its own walkable and clear Masks.",
             inputs=StageInputs(upstream=["palette", "layers", MASKS_STAGE, LOOKS_STAGE],
                                settings=["body", "masks", "project.tile", "palette"]),
-            decisions=(_marker_decision(), _link_decision(), _above_decision()),
+            decisions=(_marker_decision(), _link_decision(), _above_decision(), _marker_remove_decision()),
             checks=(
                 CheckSpec(code="marker.duplicate_id", description="Marker IDs are unique."),
                 CheckSpec(code="marker.not_walkable", description="Exits and Spawns stand on walkable ground."),
@@ -2326,6 +2387,8 @@ ROOM = KindSpec(
                 CheckSpec(code="layer.no_ysort", description="Every foreground Layer has a y-sort line or is above."),
                 CheckSpec(code="ysort.unknown_layer", description="Every y-sort line or flag names a Layer of the room."),
                 CheckSpec(code="ysort.no_layer", description="Every y-sort line names the Layer it sorts (warning)."),
+                CheckSpec(code="marker.ysort_no_layer", description="No y-sort line names a removed Layer; one that does "
+                                                                    "isn't exported (warning)."),
                 CheckSpec(code="ysort.sloped", description="A y-sort line's ends are within half a tile in y (warning)."),
                 CheckSpec(code="ysort.extra_line", description="A Layer has one y-sort line; a later one sorts nothing "
                                                                "(warning)."),
@@ -2346,6 +2409,7 @@ ROOM = KindSpec(
             owner_input="Places Markers.",
             available_from="M1",
             run=_place,
+            needs_input=_place_needs_input,
             check=_check_place,
             markers=_markers_and_links,
             sort=_sort_positions,

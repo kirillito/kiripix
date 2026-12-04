@@ -411,12 +411,14 @@ class LayerStatsHooks:
     Stage's output folder and the Asset ID, and an empty folder gives none. `sort_stage` is the Stage whose Decisions say
     how each Layer sorts, and `sort` is its `StageSpec.sort` with the built Layers and the removed ones. `ysort` is a
     suggested y-sort line as the `data` of a Decision of that Stage, from the Layer's ID, its left and right columns and
-    its lowest row. A Probe records nothing."""
+    its lowest row. `polygon`, for the `polygon-preview` Probe, is the pixels a `polygon` Decision's `data` picks on the
+    Stage's input image (RGBA). A Probe records nothing."""
 
     read: Callable[[Path, str], tuple[list[tuple[str, Path]], list[str]]]
     sort_stage: str
     sort: Callable[[tuple[CurrentDecision, ...], list[str], list[str]], list[SortPosition]]
     ysort: Callable[[str, int, int, int], dict[str, Any]]
+    polygon: Callable[[np.ndarray, dict[str, Any]], np.ndarray] | None = None
 
 
 @dataclass(frozen=True)

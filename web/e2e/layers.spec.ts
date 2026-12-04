@@ -251,3 +251,37 @@ test("a Plate image of the wrong size needs input, and the screen shows next's t
   await expect(page.getByTestId("next-hint")).toContainText("Plate image of the Source's size");
   expect(runnerCalls(studio)).toBe(0);
 });
+
+test("a polygon's corners ask for its preview, Enter records one polygon Decision on the Layer, and − takes away (ticket 0416)", async ({
+  page,
+  segmentingStudio: studio,
+}) => {
+  builtRoom(studio);
+  await open(page, studio);
+  const canvas = page.getByTestId("canvas");
+
+  await page.getByTestId("layer-id").fill("lamp");
+  await page.getByTestId("layers-panel").click({ position: { x: 2, y: 2 } });
+  await page.keyboard.press("p");
+  await expect(canvas).toHaveAttribute("data-tool", "polygon");
+  for (const [x, y] of [[18, 8], [29, 8], [29, 19], [18, 19]] as [number, number][]) await clickPixel(page, x, y);
+  await expect(canvas).toHaveAttribute("data-polygon-points", "4");
+  await expect.poll(async () => Number(await canvas.getAttribute("data-preview"))).toBe(12 * 12);
+  expect(layersStage(studio).decisions).toHaveLength(0); // a preview records nothing
+
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("decision-count")).toHaveText("1 Decision(s)");
+  expect(layersStage(studio).decisions[0]).toMatchObject({
+    name: "polygon",
+    data: { layer: "lamp", positive: true, points: [[18, 8], [29, 8], [29, 19], [18, 19]] },
+  });
+  await expect(canvas).toHaveAttribute("data-polygon-points", "0");
+
+  await page.getByTestId("polygon-take").click();
+  await expect(canvas).toHaveAttribute("data-tool", "polygon-erase");
+  for (const [x, y] of [[18, 8], [20, 8], [20, 19]] as [number, number][]) await clickPixel(page, x, y);
+  await clickPixel(page, 18, 8); // the first point again closes it
+  await expect(page.getByTestId("decision-count")).toHaveText("2 Decision(s)");
+  expect(layersStage(studio).decisions[1]).toMatchObject({ name: "polygon", data: { layer: "lamp", positive: false } });
+  await page.screenshot({ path: "test-results/layers-polygon-tool.png" });
+});

@@ -1,7 +1,8 @@
 // The room's layers screen (spec §11, tickets 0043, 0044, 0053): click an object to lift it into a Layer, Shift-click to take
-// away from it, trim a rim with a brush, or import a Plate image and name the regions of its difference. Every gesture is one
-// `decide` on release, a hover only asks the `segment-preview` Probe, and the Layers, the Plate and the hole shown are the
-// Stage's own output files: the screen computes none of them.
+// away from it, trim a rim with a brush, draw an exact polygon (ticket 0416), or import a Plate image and name the regions of
+// its difference. Every gesture is one `decide` on release (a polygon's when it closes), a hover only asks the
+// `segment-preview` Probe and a polygon's points the `polygon-preview` Probe, and the Layers, the Plate and the hole shown are
+// the Stage's own output files: the screen computes none of them.
 
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { call, fileUrl, type Envelope, type StageDescription, type StageDetail } from "./api";
@@ -14,6 +15,7 @@ export const LAYERS_STAGE = "layers";
 export const LAYERS_DECISION = "trim"; // what marks the screen: the decisions only `layers` has
 export const PLATE_DECISION = "plate";
 const PREVIEW_PROBE = "segment-preview";
+const POLYGON_PROBE = "polygon-preview";
 
 interface LayerImage {
   id: string;
@@ -77,10 +79,16 @@ function pixelsOf(image: HTMLImageElement): MaskPixels {
   return { width: canvas.width, height: canvas.height, set };
 }
 
-// Whether a positive click has lifted the Layer yet. A Layer has no other source, so `layers` refuses a negative click
-// before one (ticket 0070); the screen says so before the click is recorded.
+// Whether a positive click, box or polygon has lifted the Layer, with no `remove` after it. A Layer has no other source, so
+// `layers` refuses a negative one before (ticket 0070); the screen says so before it is recorded.
 function lifted(decisions: StageDetail["decisions"], layer: string): boolean {
-  return decisions.some((decision) => decision.name === "click" && decision.data.layer === layer && decision.data.positive);
+  let on = false;
+  for (const decision of decisions) {
+    if (decision.data.layer !== layer) continue;
+    if (decision.name === "remove") on = false;
+    else if (["click", "box", "polygon"].includes(decision.name) && decision.data.positive) on = true;
+  }
+  return on;
 }
 
 // The Layers the Stage built and a `remove` has not taken out.
@@ -132,7 +140,8 @@ export function LayersPanel(props: {
   importPlate: (file: File) => void;
 }) {
   const { canvas, detail, imageVersion, disabled, rebuild, onRebuild } = props;
-  const [tool, setTool] = useState<"click" | "trim">("click");
+  const [tool, setTool] = useState<"click" | "trim" | "polygon">("click");
+  const [polygonSign, setPolygonSign] = useState<"+" | "-">("+");
   const [layer, setLayer] = useState("layer1");
   const [radius, setRadius] = useState(2);
   const [hidden, setHidden] = useState<string[]>([]);
@@ -194,6 +203,34 @@ export function LayersPanel(props: {
             });
           }
         },
+        polygon(on, erase, points) {
+          const { decide, detail: stage, valid: usable, bump: count } = latest.current;
+          if (!usable) setUnavailable("A Layer ID is lower-case letters, digits and underscores, and plate is reserved.");
+          else if (erase && !lifted(stage.decisions, on)) {
+            setUnavailable(`Nothing to take away from: lift something into ${on} first.`);
+          } else {
+            const clear = painter.current?.addMark({ kind: "polygon", mask: on, erase, points });
+            count(on, "lift", 1);
+            decide("polygon", { layer: on, points, positive: !erase }, () => {
+              clear?.();
+              count(on, "lift", -1);
+            });
+          }
+        },
+        async polygonPreview(on, erase, points): Promise<PreviewRuns | null> {
+          const { asset: id, valid: usable } = latest.current;
+          if (!usable) return null;
+          const args = [on, ...points.map(([x, y]) => `${x},${y}`), ...(erase ? ["neg"] : [])];
+          try {
+            const result = (await call("probe", { name: POLYGON_PROBE, asset: id, args })) as Envelope<{
+              result: { picked: PreviewRuns };
+            }>;
+            setUnavailable(result.ok ? null : (result.findings[0]?.message ?? "No preview."));
+            return result.ok && result.data ? result.data.result.picked : null;
+          } catch {
+            return null; // The connection banner says so.
+          }
+        },
         async preview(pixel): Promise<PreviewRuns | null> {
           const { asset: id, fromDifference: planned, valid: usable } = latest.current;
           if (planned || !usable) return null; // A Plate image has no Runner to preview.
@@ -224,13 +261,13 @@ export function LayersPanel(props: {
   useEffect(() => {
     const painting = painter.current;
     if (!painting) return;
-    painting.setTool(tool === "click" ? "click" : "brush");
+    painting.setTool(tool === "click" ? "click" : tool === "trim" ? "brush" : polygonSign === "+" ? "polygon" : "polygon-erase");
     painting.mask = layer;
     painting.label = valid ? layer : ""; // the Layer a click goes to, beside the cursor
     painting.taking = own.current.get(layer) ?? null;
     painting.radius = radius;
     canvas.current?.redraw();
-  }, [canvas, tool, layer, radius, valid]);
+  }, [canvas, tool, polygonSign, layer, radius, valid]);
 
   // Each Layer keeps its colour in the list, on the cursor, on a waiting click and in the flash of its new pixels.
   useEffect(() => {
@@ -316,6 +353,7 @@ export function LayersPanel(props: {
       const key = event.key.toLowerCase();
       if (key === "c") setTool("click");
       else if (key === "t") setTool("trim");
+      else if (key === "p") setTool("polygon");
       else if (event.key === "[") setRadius((size) => Math.max(MIN_RADIUS, size - 1));
       else if (event.key === "]") setRadius((size) => Math.min(MAX_RADIUS, size + 1));
     }
@@ -389,11 +427,38 @@ export function LayersPanel(props: {
         <button data-testid="tool-trim" aria-pressed={tool === "trim"} title="Trim a rim (T)" onClick={() => setTool("trim")}>
           Trim <kbd>T</kbd>
         </button>
+        <button
+          data-testid="tool-polygon"
+          aria-pressed={tool === "polygon"}
+          title="Draw an exact shape (P)"
+          onClick={() => setTool("polygon")}
+        >
+          Polygon <kbd>P</kbd>
+        </button>
       </div>
+      {tool === "polygon" && (
+        <div className="tools" role="group" aria-label="Polygon adds or takes away">
+          <button data-testid="polygon-add" aria-pressed={polygonSign === "+"} title="Add the polygon's pixels to the Layer" onClick={() => setPolygonSign("+")}>
+            + Add
+          </button>
+          <button
+            data-testid="polygon-take"
+            aria-pressed={polygonSign === "-"}
+            title="Give the polygon's pixels back to the Plate"
+            onClick={() => setPolygonSign("-")}
+          >
+            − Take away
+          </button>
+        </div>
+      )}
       <p className="hint">
         {tool === "trim"
           ? "Drag over a rim of the Layer to give those pixels back to the Plate."
-          : fromDifference
+          : tool === "polygon"
+            ? polygonSign === "+"
+              ? "Click the corners of the shape; click the first again, or press Enter, to add every pixel inside to the Layer."
+              : "Click the corners of the shape; click the first again, or press Enter, to give the Layer's pixels inside back to the Plate."
+            : fromDifference
             ? "Click a region of the difference between the full image and the Plate image to name it a Layer."
             : "Click an object to add it; Shift-click an object to take it away. Hover shows what a click would do."}
       </p>
@@ -417,7 +482,7 @@ export function LayersPanel(props: {
         </button>
       </div>
       {!valid && <p className="reason">A Layer ID is lower-case letters, digits and underscores, and plate is reserved.</p>}
-      {valid && tool === "click" && (
+      {valid && tool !== "trim" && (
         <p className="hint" data-testid="layer-target">
           A click goes to <b style={{ color: painter.current?.colourOf(layer) ?? tintOf(0) }}>{layer}</b>.
         </p>
@@ -499,6 +564,7 @@ export function LayersPanel(props: {
       </label>
       <p className="hint">
         <kbd>[</kbd> <kbd>]</kbd> change the brush size, <kbd>Z</kbd> zooms, hold <kbd>Space</kbd> and drag or use the arrow keys to pan, <kbd>Home</kbd> fits, <kbd>Ctrl+Z</kbd> undoes.
+        {tool === "polygon" && " Enter closes a polygon, Backspace removes its last point, Esc drops it."}
       </p>
       {unavailable && (
         <p className="reason" data-testid="layers-notice">

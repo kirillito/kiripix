@@ -14,7 +14,8 @@ from kiripix.core.assets import Asset, is_asset_id, load_asset
 from kiripix.core.emotions import emotion_edit_findings
 from kiripix.core.held import attach_edit_findings
 from kiripix.core.lookmarkers import marker_look_findings
-from kiripix.export import emotion_freeze_findings, frozen_layer_findings, loop_edit_findings, state_edit_findings
+from kiripix.export import (emotion_freeze_findings, frozen_layer_findings, frozen_marker_findings, loop_edit_findings,
+                            state_edit_findings)
 from kiripix.core.graph import AssetGraph, StageState
 from kiripix.core.hashing import HashCache
 from kiripix.core.project import Project, find_project
@@ -185,6 +186,10 @@ def decide(arguments: DecideInput, context: Context) -> Outcome[DecideData]:
                if arguments.stage == "layers" and d.decision == "remove" and isinstance(d.data.get("layer"), str)]
     if removed and (frozen := frozen_layer_findings(project, asset, removed)):
         raise KiripixError(frozen, ExitCode.CHECK_FAILED)  # an exported Layer's ID is frozen (spec §9)
+    unplaced = [str(d.data["id"]) for d in documents
+                if arguments.stage == "place" and d.decision == "remove" and isinstance(d.data.get("id"), str)]
+    if unplaced and (frozen := frozen_marker_findings(project, asset, unplaced)):
+        raise KiripixError(frozen, ExitCode.CHECK_FAILED)  # an exported Marker's ID is frozen (spec §9)
     if refused := _edit_findings(project, asset, arguments.stage, [(d.decision, d.data) for d in documents]):
         raise KiripixError(refused)
     if is_array:
@@ -272,6 +277,11 @@ def redo(arguments: StepInput, context: Context) -> Outcome[StepData]:
         if target.decision == "remove" and isinstance(layer, str) and (
                 frozen := frozen_layer_findings(project, asset, [layer])):
             raise KiripixError(frozen, ExitCode.CHECK_FAILED)  # redoing a remove is a remove: the freeze holds
+    if arguments.stage == "place" and (target := editing.next_redo(project, asset, arguments.stage)) is not None:
+        marker_id = (target.data or {}).get("id")
+        if target.decision == "remove" and isinstance(marker_id, str) and (
+                frozen := frozen_marker_findings(project, asset, [marker_id])):
+            raise KiripixError(frozen, ExitCode.CHECK_FAILED)
     if arguments.stage in ("loops", "source") and (target := editing.next_redo(project, asset, arguments.stage)) is not None:
         # redoing a Decision is recording it: the same checks as `decide`
         if refused := _edit_findings(project, asset, arguments.stage, [(str(target.decision), dict(target.data or {}))]):

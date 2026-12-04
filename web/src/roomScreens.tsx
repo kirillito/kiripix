@@ -36,6 +36,7 @@ const LABELS: Record<string, string> = {
 export const PLACE_DECISION = "marker";
 export const LINK_DECISION = "link";
 export const ABOVE_DECISION = "above";
+export const MARKER_REMOVE_DECISION = "remove";
 export const REACH_STAGE = "reach";
 const PLACE_STAGE = "place";
 
@@ -142,9 +143,10 @@ export function PlacePanel(props: {
   decide: (marker: Record<string, unknown>) => void;
   decideLink: (link: Record<string, unknown>) => void;
   decideAbove: (layer: string, above: boolean) => void;
+  removeMarker: (id: string) => void;
   disabled: boolean;
 }) {
-  const { canvas, show, detail, status, imageVersion, focusLayer, findings, decide, decideLink, decideAbove, disabled } = props;
+  const { canvas, show, detail, status, imageVersion, focusLayer, findings, decide, decideLink, decideAbove, removeMarker, disabled } = props;
   const markers = markersOf(detail);
   const [type, setType] = useState<string>(TYPES[0]);
   const [typedId, setTypedId] = useState<string | null>(null);
@@ -809,8 +811,8 @@ export function PlacePanel(props: {
           {shownMarkers
             .filter((marker) => marker.type === name)
             .map((marker) => (
+              <div key={marker.id} className="marker-line">
               <button
-                key={marker.id}
                 className="link marker-row"
                 data-testid={`marker-${marker.id}`}
                 onClick={() => choose(marker)}
@@ -821,6 +823,19 @@ export function PlacePanel(props: {
                 {!isLink(marker) && (<>
                 {marker.x2 !== undefined && marker.type === "area" ? ` to ${marker.x2}, ${marker.y2}` : ""}){typeof marker.layer === "string" ? ` for ${marker.layer}` : ""}{typeof marker.look === "string" ? ` in ${marker.look}` : ""}</>)}
               </button>
+              {!isLink(marker) && (
+                <button
+                  data-testid={`marker-remove-${marker.id}`}
+                  title={`Remove ${marker.id} (Ctrl+Z brings it back; an exported Marker can't be removed)`}
+                  onClick={() => {
+                    if (selectedId === marker.id) setSelectedId(null);
+                    removeMarker(marker.id);
+                  }}
+                >
+                  Remove
+                </button>
+              )}
+              </div>
             ))}
         </section>
       ))}

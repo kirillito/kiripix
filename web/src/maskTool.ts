@@ -11,6 +11,8 @@ export type MaskToolName = "brush" | "erase" | "polygon" | "polygon-erase" | "fl
 export interface MaskGestures {
   stroke(mask: string, erase: boolean, radius: number, points: [number, number][]): void;
   polygon?(mask: string, erase: boolean, points: [number, number][]): void;
+  // What a polygon of these points would pick, as runs; asked once it has three points. None: no preview for polygons.
+  polygonPreview?(mask: string, erase: boolean, points: [number, number][]): Promise<PreviewRuns | null>;
   point(tool: "flood" | "click", mask: string, pixel: CanvasPixel, positive: boolean): void;
   // The Mask a click at the pixel would make, as runs of [y, x, length]; null when no preview can be made.
   preview(pixel: CanvasPixel, subtract: boolean): Promise<PreviewRuns | null>;
@@ -289,14 +291,32 @@ export class MaskTool implements CanvasTool {
       if (this.draft.length >= 3) this.close();
     } else if (event.key === "Backspace") {
       this.draft.pop();
+      this.askPolygon();
     } else if (event.key === "Escape") {
       this.draft = [];
+      this.clearPreview();
     } else {
       return false;
     }
     event.preventDefault();
     this.changed();
     return true;
+  }
+
+  // The pixels the polygon so far would pick, tinted as a click's preview is; an erasing one only where it takes away.
+  private askPolygon(): void {
+    const ask = this.gestures.polygonPreview;
+    if (!ask || this.draft.length < 3) {
+      this.clearPreview();
+      return;
+    }
+    const erase = this.tool === "polygon-erase";
+    const asked = ++this.asked;
+    void ask(this.mask, erase, [...this.draft]).then((made) => {
+      if (asked !== this.asked) return; // Another point came, or the polygon closed.
+      this.preview = made ? this.previewOf(made, erase) : null;
+      this.changed();
+    });
   }
 
   private polygonTool(): boolean {
@@ -306,11 +326,13 @@ export class MaskTool implements CanvasTool {
   private close(): void {
     const points = this.draft;
     this.draft = [];
+    this.clearPreview();
     this.gestures.polygon?.(this.mask, this.tool === "polygon-erase", points);
   }
 
   hover(pixel: CanvasPixel | null): void {
     this.cursor = pixel;
+    if (this.polygonTool()) return; // its preview follows its points, not the pointer
     if (!pixel || this.tool !== "click" || this.stroke) {
       if (this.preview) this.clearPreview();
       return;
@@ -364,7 +386,7 @@ export class MaskTool implements CanvasTool {
 
   pointerDown(pixel: CanvasPixel): boolean {
     if (!this.mask) return false;
-    this.clearPreview();
+    if (!this.polygonTool()) this.clearPreview();
     this.strokeImage = null;
     this.stamped = 0;
     this.stamps = 0;
@@ -387,7 +409,10 @@ export class MaskTool implements CanvasTool {
       const first = this.draft[0];
       const last = this.draft.at(-1);
       if (first && this.draft.length >= 3 && first[0] === pixel.x && first[1] === pixel.y) this.close();
-      else if (!last || last[0] !== pixel.x || last[1] !== pixel.y) this.draft.push([pixel.x, pixel.y]);
+      else if (!last || last[0] !== pixel.x || last[1] !== pixel.y) {
+        this.draft.push([pixel.x, pixel.y]);
+        this.askPolygon();
+      }
       return;
     }
     const stroke = this.stroke;

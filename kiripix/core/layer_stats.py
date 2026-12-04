@@ -87,3 +87,36 @@ def _ysort(layer: str, alpha: np.ndarray,
     if not rows.size:
         return None
     return line(layer, int(columns.min()), int(columns.max()), int(rows.max()))
+
+
+def polygon_preview(project: Project, asset: Asset, layer: str, data: dict[str, Any]) -> tuple[np.ndarray, np.ndarray]:
+    """What a `polygon` Decision with `data` would do (ticket 0416): the pixels it picks on the Stage's input image as
+    built, and the Layer's alpha after it, from the Layer as built (none for a new or removed one). Nothing is recorded,
+    and no lock is taken."""
+    graph = AssetGraph(project, asset, HashCache(project.state_dir))
+    spec, hooks = graph.stage_with(lambda s: s.layer_stats, "lifts Layers")
+    where = Position(asset=asset.id, stage=spec.name)
+    if hooks.polygon is None:
+        raise fail("probe.not_supported", f"a {asset.kind}'s {spec.name} Stage takes no polygon",
+                   fix="kiripix describe project", position=where)
+    source = graph.input_image(spec)
+    if source is None or graph.built_hash(source[0]) is None or not source[1].is_file():
+        upstream = source[0].name if source is not None else spec.name
+        raise fail("probe.not_ready", f"{asset.id} has no built {upstream} image to draw on yet",
+                   fix=f"kiripix run {asset.id} {upstream}", position=where)
+    image = load_rgba(source[1], project.relative(source[1]))
+    background = data.get("background")
+    if background is not None and not (background[0] < image.shape[1] and background[1] < image.shape[0]):
+        raise fail("input.invalid", f"the background point ({background[0]}, {background[1]}) is outside the "
+                   f"{image.shape[1]}x{image.shape[0]} image", position=where,
+                   fix=f"kiripix probe polygon-preview {asset.id} {layer} 10,10 20,10 20,20")
+    picked = hooks.polygon(image, data)
+    layers, _ = hooks.read(graph.output_dir(spec), asset.id)
+    path = dict(layers).get(layer)
+    alpha = (load_rgba(path, project.relative(path))[..., 3] > 0 if path is not None and path.is_file()
+             else np.zeros(picked.shape, dtype=np.bool_))
+    if alpha.shape != picked.shape:
+        raise fail("probe.not_ready", f"{layer} was cut from another fit image; rebuild {spec.name} first",
+                   fix=f"kiripix run {asset.id} {spec.name} --force", position=where)
+    after: np.ndarray = alpha | picked if data["positive"] else alpha & ~picked
+    return picked, after

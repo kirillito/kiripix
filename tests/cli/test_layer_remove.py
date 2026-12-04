@@ -9,7 +9,7 @@ from conftest import Kiripix, stage_status
 from PIL import Image
 from test_export_layers import layered_room
 from test_layers_stage import ROOM, accept, alpha_of, built_room, calls, click, lift, out, recomposed, rgba
-from test_place import sort_of
+from test_place import line, sort_of
 
 
 def remove(project: Kiripix, layer: str, expect: int = 0) -> dict[str, Any]:
@@ -155,3 +155,101 @@ def test_redoing_the_remove_of_a_layer_exported_since_is_refused_naming_the_free
     [finding] = result["findings"]
     assert finding["code"] == "export.id_frozen" and "'crate'" in finding["message"]
     assert {p: p.stat().st_size for p in folder.rglob("*.jsonl")} == sizes, "nothing was recorded"
+
+
+# a removed Layer's y-sort Marker (ticket 0417)
+
+
+def ysort_markers(folder: Any, where: str) -> list[str]:
+    path = folder / ("work/place/markers.json" if where == "place" else "out/export/room.json")
+    return [m["id"] for m in json.loads(path.read_text("utf-8"))["markers"] if m["type"] == "ysort"]
+
+
+def rebuild_after_remove(project: Kiripix) -> dict[str, Any]:
+    project.json("run", ROOM, "layers")
+    project.json("run", ROOM, expect=3)  # the Masks replay onto the changed Plate
+    project.json("accept", ROOM, "masks", owner=True)
+    return project.json("run", ROOM)
+
+
+def test_a_removed_layers_ysort_marker_is_not_written_and_check_warns_until_it_is_placed_again(
+        project: Kiripix) -> None:
+    folder = layered_room(project)
+    assert ysort_markers(folder, "export") == ["ysort.lamp"]
+
+    remove(project, "lamp")
+    rebuild_after_remove(project)
+
+    assert ysort_markers(folder, "place") == [] and ysort_markers(folder, "export") == []
+    [warning] = [f for f in project.json("check", ROOM)["findings"] if f["code"] == "marker.ysort_no_layer"]
+    assert warning["severity"] == "warning" and "ysort.lamp" in warning["message"] and "'lamp'" in warning["message"]
+    assert warning["owner_action"] and not warning.get("fix")
+
+    click(project, "lamp_2", 8, 8)  # lifted again under a new ID, and its line placed for that ID
+    project.json("run", ROOM, "layers", "--rerun")  # the lamp's pinned results: nothing to review
+    line(project, "lamp_2")  # the same Marker ID, moved to the new Layer
+    rebuild_after_remove(project)
+
+    assert ysort_markers(folder, "export") == ["ysort.lamp"]
+    room = json.loads((folder / "out" / "export" / "room.json").read_text("utf-8"))
+    assert [m["layer"] for m in room["markers"] if m["type"] == "ysort"] == ["lamp_2"]
+    assert not [f for f in project.json("check", ROOM)["findings"] if f["code"] == "marker.ysort_no_layer"]
+
+
+def test_a_layer_lifted_again_under_its_old_id_keeps_its_ysort_marker(project: Kiripix) -> None:
+    """A y-sort Marker names a Layer ID, not one lift of it: lifted again under the same ID, the line counts again."""
+    folder = layered_room(project)
+    remove(project, "lamp")
+    rebuild_after_remove(project)
+    assert ysort_markers(folder, "export") == []
+
+    click(project, "lamp", 8, 8)
+    project.json("run", ROOM, "layers", "--rerun")  # the lamp's pinned results: nothing to review
+    rebuild_after_remove(project)
+
+    assert ysort_markers(folder, "export") == ["ysort.lamp"]
+    assert [s["layer"] for s in sort_of(folder) if s["y"] is not None] == ["lamp"]
+    assert not [f for f in project.json("check", ROOM)["findings"] if f["code"] == "marker.ysort_no_layer"]
+
+
+def remove_marker(project: Kiripix, marker_id: str, expect: int = 0) -> dict[str, Any]:
+    return project.json("decide", ROOM, "place", "--decision",
+                        json.dumps({"decision": "remove", "data": {"id": marker_id}}), expect=expect)
+
+
+def test_the_owners_case_an_old_line_beside_a_new_one_is_let_go_by_removing_its_marker(project: Kiripix) -> None:
+    folder = layered_room(project)
+    remove(project, "lamp")
+    click(project, "lamp_2", 8, 8)
+    line(project, "lamp_2", marker_id="ysort.lamp_2")  # the new line, beside the old Marker
+    project.json("run", ROOM, "layers", "--rerun")  # the same pixels: the Plate, and so the Masks, don't change
+    project.json("run", ROOM)
+    assert ysort_markers(folder, "export") == ["ysort.lamp_2"]
+    assert [f["code"] for f in project.json("check", ROOM)["findings"] if f["code"] == "marker.ysort_no_layer"] == [
+        "marker.ysort_no_layer"]
+
+    remove_marker(project, "ysort.lamp")
+    project.json("run", ROOM)
+
+    codes = [f["code"] for f in project.json("check", ROOM)["findings"]]
+    assert "marker.ysort_no_layer" not in codes and "ysort.extra_line" not in codes
+    assert ysort_markers(folder, "export") == ["ysort.lamp_2"]
+    project.json("undo", ROOM, "place")  # brings the Marker back, and its warning
+    project.json("run", ROOM)
+    assert "marker.ysort_no_layer" in [f["code"] for f in project.json("check", ROOM)["findings"]]
+
+
+def test_removing_an_exported_marker_is_refused_and_an_unknown_one_needs_the_owner(project: Kiripix) -> None:
+    folder = layered_room(project)
+    project.json("export", ROOM)
+    sizes = {p: p.stat().st_size for p in folder.rglob("*.jsonl")}
+
+    refused = remove_marker(project, "spawn.main", expect=2)
+
+    [finding] = refused["findings"]
+    assert finding["code"] == "export.id_frozen" and "'spawn.main'" in finding["message"]
+    assert {p: p.stat().st_size for p in folder.rglob("*.jsonl")} == sizes, "nothing was recorded"
+    remove_marker(project, "ysort.lamp")  # a y-sort line makes no node, so its ID isn't frozen
+    remove_marker(project, "door.nowhere")
+    advice = project.json("next", ROOM)["data"]
+    assert "door.nowhere" in advice["reason"] and advice["owner_action"].startswith("Undo it")

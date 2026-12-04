@@ -289,6 +289,13 @@ fieldset {
   display: block;
 }
 
+.marker-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+}
+
 .walk button {
   margin-bottom: 6px;
 }
