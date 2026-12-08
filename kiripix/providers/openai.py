@@ -24,6 +24,11 @@ deprecations page and the Images API reference):
   tokens per image from `gpt-image-2`'s last per-image table at 1024 x 1024 ($0.006 low, $0.053 medium, $0.211 high: 200,
   1,767 and 7,033 tokens at $30 a million), scaled by the image's area. The actual cost is priced from the reported usage.
 
+`background` ("transparent" | "opaque" | "auto"), read on 2026-12-07 from the Images API reference: a JSON body field of
+both endpoints; "When using `transparent`, set the output format to `png` or `webp`"; gpt-image-2.5-sunburst and -flare
+"support `opaque` and `transparent` backgrounds", for gpt-image-2 "this support is in preview", and 2.6 isn't named. It is
+sent only with `gen --transparent`, to whichever model the call names; a model that can't do it is the API's to refuse.
+
 Not tested (the Owner, 2026-11-23: tests cost $0): the tests use a fake Provider. The key comes from core, which reads the
 art Project's `.env`; it is sent in the Authorization header and never written anywhere.
 """
@@ -71,6 +76,7 @@ class OpenAI(Provider):
     max_images_in = 16
     prices_date = PRICES_DATE
     rerenders_kept_strip = True
+    takes_transparent = True  # `background: "transparent"`, with png output (see the module's note)
 
     def fidelities(self, model: str) -> tuple[str, ...]:
         for name, values in FIDELITIES.items():
@@ -114,6 +120,8 @@ class OpenAI(Provider):
         size = f"{request.size[0]}x{request.size[1]}"
         payload: dict[str, Any] = {"model": request.model, "prompt": request.prompt, "n": request.count, "size": size,
                                    "quality": request.quality, "output_format": "png"}
+        if request.transparent:
+            payload["background"] = "transparent"
         if request.images:
             payload["images"] = [{"image_url": _data_url(image.png)} for image in request.images]
             if request.mask is not None:

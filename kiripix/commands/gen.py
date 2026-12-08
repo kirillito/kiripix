@@ -135,6 +135,8 @@ class GenInput(BaseModel):
     keep_background: bool = Field(False, description="Not a sprite, PixelLab: turn off its background removal "
                                                      "(`no_background: false`), which can take a flat, outline-less subject "
                                                      "for background and answer an empty image. Kept in the pending call.")
+    transparent: bool = Field(False, description="Not a sprite, OpenAI: paint on a transparent background "
+                                                 "(`background: \"transparent\"`, png). Kept in the pending call.")
 
 
 class PreviewFiles(BaseModel):
@@ -265,6 +267,8 @@ def _again(arguments: GenInput) -> str:
         parts.append("--image")
     if arguments.keep_background:
         parts.append("--keep-background")
+    if arguments.transparent:
+        parts.append("--transparent")
     if arguments.from_frames:
         parts.append("--from-frames")
     if arguments.from_clip is not None:
@@ -298,6 +302,7 @@ def _no_plain_flags(asset: str, arguments: GenInput) -> None:
                                       ("--target-palette", arguments.target_palette),
                                       ("--max-colours", arguments.max_colours),
                                       ("--keep-background", arguments.keep_background or None),
+                                      ("--transparent", arguments.transparent or None),
                                       ("--init", arguments.init), ("--init-strength", arguments.init_strength),
                                       ("--text-guidance", arguments.text_guidance)) if value is not None]
     if named:
@@ -397,6 +402,7 @@ def gen_command(arguments: GenInput, context: Context) -> Outcome[GenData]:
                         options=gen.PlainOptions(model=arguments.model, size=arguments.size, seed=arguments.seed,
                                                  palette=arguments.target_palette, max_colours=arguments.max_colours,
                                                  keep_background=arguments.keep_background,
+                                                 transparent=arguments.transparent,
                                                  style_strength=arguments.style_strength, init=init,
                                                  init_strength=arguments.init_strength,
                                                  text_guidance=arguments.text_guidance))

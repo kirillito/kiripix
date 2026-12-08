@@ -520,3 +520,23 @@ def test_gen_side_keeps_candidate_pieces_and_extend_add_joins_one_under_the_rais
 
     assert joined["data"]["pieces"] == 1 and joined["data"]["residual"] <= 1.0
     assert journal.exists()
+
+
+# a transparent background (asked for by the game's NPC sprites, 2026-12-07)
+
+
+def test_transparent_sends_a_transparent_background_and_records_it_and_a_provider_without_it_refuses(
+        project: Kiripix) -> None:
+    project.json("new", "prop", "bench")
+    sending(project)
+    refused = project("gen", PROP, "--prompt", "a bench", "--transparent", "--json")
+    assert refused.codes == ["gen.transparent_unsupported"] and "--transparent" not in refused.json["findings"][0]["fix"]
+    openai(project)
+
+    project.json("gen", PROP, "--prompt", "a bench", "--transparent")
+    project.json("gen", PROP, "--prompt", "a bench")
+
+    bodies = [r["body"] for r in sent_requests(project)]
+    assert bodies[0]["background"] == "transparent" and bodies[0]["output_format"] == "png"
+    assert "background" not in bodies[1]
+    assert [entry.get("transparent") for entry in history(project, "prop/bench")] == [True, None]

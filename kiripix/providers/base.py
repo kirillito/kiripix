@@ -51,7 +51,8 @@ class ProviderRequest:
     None for the Provider's own default (only for a model the Provider `takes_style_strength` of). `init_image`: the image
     the model starts from (image-to-image, only for a model the Provider `takes_init` of), exactly `size`; `init_strength`
     how much of it is kept, in the model's own units, None for its default. `text_guidance`: how closely the image follows
-    the prompt, None for the model's default (only for a model with `text_guidances`)."""
+    the prompt, None for the model's default (only for a model with `text_guidances`). `transparent`: paint on a transparent
+    background (only for a Provider that `takes_transparent`)."""
 
     prompt: str
     model: str
@@ -70,6 +71,7 @@ class ProviderRequest:
     init_image: InputImage | None = None
     init_strength: int | None = None
     text_guidance: float | None = None
+    transparent: bool = False
 
 
 @dataclass(frozen=True)
@@ -137,6 +139,7 @@ class Provider(ABC):
     takes_palette = False  # `gen --target-palette` is sent: every pixel one of its colours
     usd_per_generation: float | None = None  # a Provider that charges in generations: the dated USD price of one
     removes_background = False  # it removes the background by default; `gen --keep-background` turns that off (ticket 0412)
+    takes_transparent = False  # it paints on a transparent background when asked (`gen --transparent`)
 
     def estimate_generations(self, model: str, size: tuple[int, int], quality: str, count: int, images_in: int,
                              prompt_chars: int) -> float | None:

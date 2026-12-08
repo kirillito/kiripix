@@ -45,11 +45,12 @@ from kiripix.recipes.room_prompt import BIBLE, PROMPT_FILE, PROMPTS
 
 PROVIDER_LOCK = "providers"  # held around a call's last limit check and its send, so two calls can't both pass the cap
 CALLS_DIR = "calls"
-CALL_SCHEMA_VERSION = 6  # 2 (ticket 0388): the operation, its non-image inputs and its jobs; a version-1 call is a plain image call
+CALL_SCHEMA_VERSION = 7  # 2 (ticket 0388): the operation, its non-image inputs and its jobs; a version-1 call is a plain image call
 # 3 (ticket 0411): the estimate and allowance in generations, the seed and the target palette; a version-2 call has none
 # 4 (ticket 0412): `keep_background`; a version-3 call has it false
 # 5 (ticket 0413): `style_strength`; a version-4 call has none (the Provider's default)
 # 6 (ticket 0415): an `init` input, `init_strength` and `text_guidance`; a version-5 call has none
+# 7: `transparent`; a version-6 call has it false
 ENV_FILE = ".env"
 IMPORT_PROVIDER = "import"
 GEN_KINDS = ("room", "prop", "portrait", "sprite")
@@ -139,6 +140,8 @@ class PendingCall(BaseModel):
     max_colours: int | None = Field(None, description="The most colours each image may have (`--max-colours`).")
     keep_background: bool = Field(False, description="`--keep-background`: the Provider's own background removal is off "
                                                      "(PixelLab: `no_background: false`).")
+    transparent: bool = Field(False, description="`--transparent`: the image is painted on a transparent background "
+                                                 "(OpenAI: `background: \"transparent\"`).")
     style_strength: int | None = Field(None, description="`--style-strength`: how strongly the style image steers the "
                                                          "image, 0 to 100 (PixelLab's bitforge); None: the Provider's default.")
     init_strength: int | None = Field(None, description="`--init-strength`: how much of the init image (`--init`, the input "
@@ -543,6 +546,7 @@ class PlainOptions(BaseModel):
     palette: str | None = None
     max_colours: int | None = None
     keep_background: bool = False
+    transparent: bool = False
     style_strength: int | None = None
     init: Path | None = None
     init_strength: int | None = None
@@ -624,6 +628,9 @@ def _plain_choices(project: Project, provider: Provider, options: PlainOptions, 
     if options.keep_background and not provider.removes_background:
         raise fail("gen.keep_background_unsupported", f"the {provider.id} Provider removes no background, so there is none "
                    "to keep", fix=_without(again, "--keep-background"))
+    if options.transparent and not provider.takes_transparent:
+        raise fail("gen.transparent_unsupported", f"the {provider.id} Provider paints no transparent background",
+                   fix=_without(again, "--transparent"))
     if options.seed is not None and not provider.takes_seed:
         raise fail("gen.seed_unsupported", f"the {provider.id} Provider takes no seed", fix=_without(again, "--seed"))
     colours: list[str] = []
@@ -737,6 +744,7 @@ def plan(project: Project, asset: Asset, *, count: int, provider_name: str | Non
         quality=quality, count=count, prompt=text, inputs=inputs, estimated_usd=estimate, fill=fill,
         mask_sha256=mask_sha256, input_fidelity=fidelity, again=again, seed=options.seed, palette=palette,
         palette_name=palette_name, max_colours=options.max_colours, keep_background=options.keep_background,
+        transparent=options.transparent,
         style_strength=options.style_strength, init_strength=options.init_strength, text_guidance=options.text_guidance,
         **plan_fields(project, provider, left, generations))
 
@@ -837,9 +845,9 @@ def read_pending(project: Project, call_id: str) -> PendingCall:
         document = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(document, dict):
             raise ValueError("it is not an object")
-        if document.get("schema_version") in (1, 2, 3, 4, 5):  # 1: a plain image call (no operation, no jobs); 2: no
+        if document.get("schema_version") in (1, 2, 3, 4, 5, 6):  # 1: a plain image call (no operation, no jobs); 2: no
             document = {**document, "schema_version": CALL_SCHEMA_VERSION}  # generations, seed or palette; 3: no
-            # keep_background; 4: no style_strength; 5: no init input, init_strength or text_guidance
+            # keep_background; 4: no style_strength; 5: no init input, init_strength or text_guidance; 6: no transparent
         call = PendingCall.model_validate(document)
     except ValidationError as error:
         raise fail("provider.call_invalid", f"{invalid} is not valid: {error.errors()[0]['msg']}",
@@ -906,6 +914,8 @@ def _history(asset: Asset, call: PendingCall, outcome: str, **extra: Any) -> Non
     for name in ("look", "state", "emotion", "sides"):
         if getattr(call, name) is not None:
             entry[name] = getattr(call, name)
+    if call.transparent:
+        entry["transparent"] = True
     if call.operation is not None:
         entry["operation"] = call.operation
         entry["params"] = call.params
@@ -993,7 +1003,8 @@ def send(project: Project, call: PendingCall) -> Sent:
                               images=tuple(images), mask=mask, input_fidelity=call.input_fidelity, seed=call.seed,
                               palette=tuple(call.palette), palette_name=call.palette_name, max_colours=call.max_colours,
                               keep_background=call.keep_background, style_strength=call.style_strength,
-                              init_image=init, init_strength=call.init_strength, text_guidance=call.text_guidance)
+                              init_image=init, init_strength=call.init_strength, text_guidance=call.text_guidance,
+                              transparent=call.transparent)
     cancel.check()
     try:
         result = provider.call(request, key, cancel.check, cancel.sleep)
