@@ -1,5 +1,5 @@
 ---
-status: todo
+status: done
 milestone: M7
 agent: none
 type: ticket
@@ -70,3 +70,5 @@ should say so, or it should stop counting as the text says.
   the line back. Then the Owner's case: a new line on `lamp_2` beside the old Marker, `remove` of the old one clears the
   warning with no `ysort.extra_line`, undo brings both back; a `remove` of the exported `spawn.main` is refused with nothing
   recorded, one of `ysort.lamp` is not, and one of an unknown ID is needs-input.
+- **Changed test** (`tests/cli/test_place.py`, `test_each_marker_type_keeps_its_own_fields_in_the_markers_file`): its
+  `ysort.rail` line names a Layer the room never had (`ysort.unknown_layer`), so it's no longer in `markers.json`.

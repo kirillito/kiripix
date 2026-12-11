@@ -285,3 +285,28 @@ test("a polygon's corners ask for its preview, Enter records one polygon Decisio
   expect(layersStage(studio).decisions[1]).toMatchObject({ name: "polygon", data: { layer: "lamp", positive: false } });
   await page.screenshot({ path: "test-results/layers-polygon-tool.png" });
 });
+
+test("a picked background and a tolerance go with the polygon and its preview (ticket 0416)", async ({ page, segmentingStudio: studio }) => {
+  builtRoom(studio);
+  await open(page, studio);
+  const canvas = page.getByTestId("canvas");
+
+  await page.getByTestId("layer-id").fill("lamp");
+  await page.getByTestId("tool-polygon").click();
+  await page.getByTestId("polygon-tolerance").fill("0.02");
+  await expect(page.getByTestId("polygon-background-missing")).toBeVisible();
+  await page.getByTestId("polygon-pick-background").click();
+  await clickPixel(page, 2, 2); // samples the colour, places no corner
+  await expect(page.getByTestId("polygon-pick-background")).toHaveText("Background 2, 2");
+  await expect(canvas).toHaveAttribute("data-tool", "polygon");
+  expect(layersStage(studio).decisions).toHaveLength(0);
+
+  for (const [x, y] of [[18, 8], [29, 8], [29, 19], [18, 19]] as [number, number][]) await clickPixel(page, x, y);
+  await page.keyboard.press("Enter");
+
+  await expect(page.getByTestId("decision-count")).toHaveText("1 Decision(s)");
+  expect(layersStage(studio).decisions[0]).toMatchObject({
+    name: "polygon",
+    data: { layer: "lamp", positive: true, colour_tolerance: 0.02, background: [2, 2] },
+  });
+});

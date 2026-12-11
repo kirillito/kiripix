@@ -140,8 +140,7 @@ def test_each_marker_type_keeps_its_own_fields_in_the_markers_file(project: Kiri
         {"id": "lamp", "type": "light", "x": 30, "y": 8, "colour": "#FFCC88", "radius": 24, "energy": 1.5, "look": None},
         {"id": "steam", "type": "emitter", "x": 32, "y": 8, "name": "steam_vent", "shape": None,
          "direction": None, "colours": None, "look": None},
-        {"id": "ysort.rail", "type": "ysort", "x": 24, "y": 20, "layer": "rail", "x2": 40, "y2": 20, "look": None},
-    ]
+    ], "a y-sort line naming a Layer the build doesn't list sorts nothing, so it isn't written (ticket 0417)"
 
 
 def test_moving_a_marker_with_the_same_id_leaves_one_marker_at_the_new_position(project: Kiripix) -> None:

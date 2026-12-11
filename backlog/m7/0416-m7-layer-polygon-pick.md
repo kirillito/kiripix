@@ -1,5 +1,5 @@
 ---
-status: todo
+status: done
 milestone: M7
 agent: none
 type: ticket
@@ -58,14 +58,17 @@ negotiate it. The `masks` Stage already has `polygon`; `layers` doesn't.
 - **The UI**: a Polygon tool (`P`) on the Layers screen with **+ Add** / **− Take away**; corners by click, closed by clicking
   the first point or Enter, Backspace and Esc as on Masks. From the third corner the `polygon-preview` Probe's `picked` is tinted
   (a − polygon tints only what is on the Layer). `MaskTool` gained an optional `polygonPreview` gesture; the Masks screen doesn't
-  use it. `colour_tolerance` isn't in the UI yet (no way to pick a background point there): it is a Decision field and a Probe
-  argument only. Say if the UI should get it.
+  use it. **Leave the background** (the Owner's choice, 2026-12-04): a tolerance field and a **Pick background** button with
+  the Polygon tool; while picking, the next canvas click samples the point (recorded nothing, placed no corner), and both go
+  with each polygon and its preview. A tolerance with no background picked is said under the field, and the polygon then
+  takes every pixel inside.
 - **No `version` bump on `layers`.** What it writes is unchanged for every Decision list that could exist before (a polygon was
   refused), and so is its `runner_calls` answer (the early return now checks "no lifting Decisions", not "no segmentations", so
   a Layer made of polygons alone still gets its fill; with a click or box present both are the same). No kept answer can be stale.
 - **Tests**: `tests/cli/test_layer_polygon.py` (13, CLI seam: exact pixels, no segmentation call, colour tolerance, the refusals,
   replay with clicks and brushes plus undo and redo, a removed Layer lifted again, a frozen Layer refined, the `plate` path, the Probe, and the
   Decision and Probe over REST, with the Probe's output against its contract schema); `web/e2e/layers.spec.ts`, one flow
-  (preview from the corners, Enter records one Decision, − closes on the first point). The screen's check before a − polygon or
+  (preview from the corners, Enter records one Decision, − closes on the first point), and one for the picked background
+  and tolerance going with the Decision. The screen's check before a − polygon or
   a Shift-click now counts a box or polygon as a lift and a later `remove` as undoing it. README and spec §6.1 (`layers`, and the
   Probe list) updated.

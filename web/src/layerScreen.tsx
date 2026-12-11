@@ -142,6 +142,10 @@ export function LayersPanel(props: {
   const { canvas, detail, imageVersion, disabled, rebuild, onRebuild } = props;
   const [tool, setTool] = useState<"click" | "trim" | "polygon">("click");
   const [polygonSign, setPolygonSign] = useState<"+" | "-">("+");
+  // A polygon's background (ticket 0416): the pixels within `tolerance` of the colour at `background` stay in the Plate.
+  const [tolerance, setTolerance] = useState(0);
+  const [background, setBackground] = useState<[number, number] | null>(null);
+  const [pickingBackground, setPickingBackground] = useState(false);
   const [layer, setLayer] = useState("layer1");
   const [radius, setRadius] = useState(2);
   const [hidden, setHidden] = useState<string[]>([]);
@@ -174,8 +178,10 @@ export function LayersPanel(props: {
   const fromDifference = detail.decisions.some((decision) => decision.name === PLATE_DECISION);
   const hole = detail.outputs.find((path) => path.endsWith("foreground.png"));
 
-  const latest = useRef({ ...props, layer, valid, ids, fromDifference, bump });
-  latest.current = { ...props, layer, valid, ids, fromDifference, bump };
+  // What a polygon sends beyond its points: the background and its tolerance, when both are set.
+  const leaves = tolerance > 0 && background ? { colour_tolerance: tolerance, background } : null;
+  const latest = useRef({ ...props, layer, valid, ids, fromDifference, bump, leaves, pickingBackground });
+  latest.current = { ...props, layer, valid, ids, fromDifference, bump, leaves, pickingBackground };
   const painter = useRef<MaskTool | null>(null);
   const view = useRef(new LayerView());
   const own = useRef(new Map<string, MaskPixels>());
@@ -190,6 +196,11 @@ export function LayersPanel(props: {
           else decide("trim", { layer: on, radius: size, points }, painter.current?.addMark({ kind: "stroke", mask: on, erase: false, radius: size, points }));
         },
         point(_kind, on, pixel: CanvasPixel, positive) {
+          if (latest.current.pickingBackground) {
+            setBackground([pixel.x, pixel.y]); // records nothing: it goes with the next polygon
+            setPickingBackground(false);
+            return;
+          }
           const { decide, detail: stage, valid: usable, bump: count } = latest.current;
           if (!usable) setUnavailable("A Layer ID is lower-case letters, digits and underscores, and plate is reserved.");
           else if (!positive && !lifted(stage.decisions, on)) {
@@ -204,23 +215,28 @@ export function LayersPanel(props: {
           }
         },
         polygon(on, erase, points) {
-          const { decide, detail: stage, valid: usable, bump: count } = latest.current;
+          const { decide, detail: stage, valid: usable, bump: count, leaves: kept } = latest.current;
           if (!usable) setUnavailable("A Layer ID is lower-case letters, digits and underscores, and plate is reserved.");
           else if (erase && !lifted(stage.decisions, on)) {
             setUnavailable(`Nothing to take away from: lift something into ${on} first.`);
           } else {
             const clear = painter.current?.addMark({ kind: "polygon", mask: on, erase, points });
             count(on, "lift", 1);
-            decide("polygon", { layer: on, points, positive: !erase }, () => {
+            decide("polygon", { layer: on, points, positive: !erase, ...(kept ?? {}) }, () => {
               clear?.();
               count(on, "lift", -1);
             });
           }
         },
         async polygonPreview(on, erase, points): Promise<PreviewRuns | null> {
-          const { asset: id, valid: usable } = latest.current;
+          const { asset: id, valid: usable, leaves: kept } = latest.current;
           if (!usable) return null;
-          const args = [on, ...points.map(([x, y]) => `${x},${y}`), ...(erase ? ["neg"] : [])];
+          const args = [
+            on,
+            ...points.map(([x, y]) => `${x},${y}`),
+            ...(erase ? ["neg"] : []),
+            ...(kept ? [`tolerance=${kept.colour_tolerance}`, `background=${kept.background.join(",")}`] : []),
+          ];
           try {
             const result = (await call("probe", { name: POLYGON_PROBE, asset: id, args })) as Envelope<{
               result: { picked: PreviewRuns };
@@ -261,13 +277,16 @@ export function LayersPanel(props: {
   useEffect(() => {
     const painting = painter.current;
     if (!painting) return;
-    painting.setTool(tool === "click" ? "click" : tool === "trim" ? "brush" : polygonSign === "+" ? "polygon" : "polygon-erase");
+    // While the background is picked, a click is a point (the flood gesture, which records nothing here), not a corner.
+    painting.setTool(
+      tool === "click" ? "click" : tool === "trim" ? "brush" : pickingBackground ? "flood" : polygonSign === "+" ? "polygon" : "polygon-erase",
+    );
     painting.mask = layer;
     painting.label = valid ? layer : ""; // the Layer a click goes to, beside the cursor
     painting.taking = own.current.get(layer) ?? null;
     painting.radius = radius;
     canvas.current?.redraw();
-  }, [canvas, tool, polygonSign, layer, radius, valid]);
+  }, [canvas, tool, polygonSign, pickingBackground, layer, radius, valid]);
 
   // Each Layer keeps its colour in the list, on the cursor, on a waiting click and in the flash of its new pixels.
   useEffect(() => {
@@ -451,10 +470,46 @@ export function LayersPanel(props: {
           </button>
         </div>
       )}
+      {tool === "polygon" && (
+        <div className="param" data-testid="polygon-background">
+          <label htmlFor="polygon-tolerance">Leave the background</label>
+          <input
+            id="polygon-tolerance"
+            data-testid="polygon-tolerance"
+            type="number"
+            min={0}
+            max={1}
+            step={0.01}
+            value={tolerance}
+            title="OKLab distance from the background's colour; 0 leaves nothing"
+            onChange={(event) => setTolerance(Math.min(1, Math.max(0, Number(event.target.value) || 0)))}
+          />
+          <button
+            data-testid="polygon-pick-background"
+            aria-pressed={pickingBackground}
+            title="The next click on the canvas samples the background's colour"
+            onClick={() => setPickingBackground((now) => !now)}
+          >
+            {background ? `Background ${background[0]}, ${background[1]}` : "Pick background"}
+          </button>
+          {background && (
+            <button data-testid="polygon-clear-background" onClick={() => setBackground(null)}>
+              Clear
+            </button>
+          )}
+        </div>
+      )}
+      {tool === "polygon" && tolerance > 0 && !background && (
+        <p className="reason" data-testid="polygon-background-missing">
+          Pick a background: the tolerance is measured from its colour, and without one a polygon takes every pixel inside.
+        </p>
+      )}
       <p className="hint">
         {tool === "trim"
           ? "Drag over a rim of the Layer to give those pixels back to the Plate."
-          : tool === "polygon"
+          : tool === "polygon" && pickingBackground
+            ? "Click the floor or wall behind the object: its colour is the background a polygon leaves in the Plate."
+            : tool === "polygon"
             ? polygonSign === "+"
               ? "Click the corners of the shape; click the first again, or press Enter, to add every pixel inside to the Layer."
               : "Click the corners of the shape; click the first again, or press Enter, to give the Layer's pixels inside back to the Plate."
