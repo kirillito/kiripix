@@ -51,6 +51,16 @@ A note on a Stage in an Asset's `notes.jsonl`, written with `kiripix note`: why 
 a Decision: it changes no output and no input hash, and `undo` doesn't reach it. It is live while its Stage has no newer
 Decision and no `accept`; that is derived, never stored.
 
+**Verdict**:
+The Owner's rejection of a Variant, with a reason, written with `kiripix verdict ... reject --note`; a pick is the other
+verdict. A Verdict, and the note `verdict ... note` records with no verdict, are lines in the Asset's `verdicts.jsonl`, kept by
+place and Variant name, so they survive deleting the Variant. They are not a Decision and not a Hand-over note (which is on a
+Stage): they change no input hash, and `undo` doesn't reach them.
+
+**Attachment**:
+Findings and images an agent stores with a Variant (`kiripix attach`), in the Asset's `attachments.jsonl` and
+`attachments/<variant>/`: what the review screen draws over the Variant. Read by `show`; changes no input hash.
+
 **Review queue**:
 What `kiripix queue` lists: every stop the Owner owns across the Assets (a `needs-review` Stage, an owner-only `needs-input`,
 a finding with an `owner_action`), each with its Stage's live hand-over notes. A finding with a `fix` is counted per Asset, not

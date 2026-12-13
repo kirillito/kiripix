@@ -142,7 +142,8 @@ def import_edit(project: Project, asset: Asset, file: Path, shown: str, loop: st
     relative = path.relative_to(asset.dir).as_posix()
     if sources.imported_names(asset).get(relative) != Path(shown).name:
         atomic.append_jsonl_many(asset.dir / sources.IMPORTED_FILE, [
-            {"schema_version": sources.IMPORTED_SCHEMA_VERSION, "file": relative, "imported_as": Path(shown).name}])
+            {"schema_version": sources.IMPORTED_SCHEMA_VERSION, "file": relative, "imported_as": Path(shown).name,
+             "at": sources.arrived()}])
     return EditImported(name, path, created, list(frame_variants(asset, folders, frame)), findings)
 
 

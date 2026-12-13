@@ -14,7 +14,7 @@ from kiripix.core.graph import AssetGraph
 from kiripix.core.hashing import HashCache, hash_bytes
 from kiripix.core.images import read_as_png
 from kiripix.core.project import Project
-from kiripix.core.sources import IMPORTED_FILE, IMPORTED_SCHEMA_VERSION, VARIANT_NAME_LENGTH, imported_as
+from kiripix.core.sources import IMPORTED_FILE, IMPORTED_SCHEMA_VERSION, VARIANT_NAME_LENGTH, arrived, imported_as
 from kiripix.recipes import portrait
 from kiripix.recipes.base import StageSpec
 from kiripix.recipes.portrait import DeclaredEmotion
@@ -98,7 +98,7 @@ def import_emotion(project: Project, asset: Asset, file: Path, shown: str, role:
     if imported_as(asset, path) != file.name:
         atomic.append_jsonl_many(asset.dir / IMPORTED_FILE, [
             {"schema_version": IMPORTED_SCHEMA_VERSION, "file": path.relative_to(asset.dir).as_posix(),
-             "imported_as": file.name}])
+             "imported_as": file.name, "at": arrived()}])
     return declared, name, path, created
 
 

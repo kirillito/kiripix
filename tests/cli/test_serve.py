@@ -238,6 +238,8 @@ BODIES: dict[str, Callable[[list[str]], dict[str, Any]]] = {
     "mask-import": lambda a: {"asset": a[1], "png": a[2]},
     "plate-import": lambda a: {"asset": a[1], "png": a[2]},
     "pick": lambda a: {"asset": a[1], "variant": a[2]},
+    "verdict": lambda a: {"asset": a[1], "variant": a[2], "verdict": a[3], "note": a[5]},
+    "attach": lambda a: {"asset": a[1], "variant": a[2], "findings": a[3], "image": [a[5]]},
     "check": lambda a: {"match": a[2]},
     "show": lambda a: {"asset": a[1]},
     "preview": lambda a: {"asset": a[1], "stage": a[3], "region": a[5], "grid": int(a[7])},
@@ -301,7 +303,7 @@ def test_the_rest_response_equals_the_cli_json(project: Kiripix, tmp_path_factor
     arguments = SAMPLES[name](project)
     twin = tmp_path_factory.mktemp("twin") / "project"
     shutil.copytree(project.cwd, twin)  # the same Project, so each side starts from the same state
-    owner = name in {"accept", "palette-add", "ramps-add", "track", "style-add", "style-remove", "approve", "delete"}
+    owner = name in {"accept", "palette-add", "ramps-add", "track", "style-add", "style-remove", "approve", "delete", "pick", "verdict"}
 
     expected = project.json(*arguments, owner=owner)
     with serving(twin) as running:
@@ -701,7 +703,7 @@ def test_the_file_route_stays_inside_the_project(project: Kiripix, server: Serve
 # The Commands with file inputs, and those inputs. Over REST each is a multipart part of the Command's own request.
 FILE_INPUTS: dict[str, list[str]] = {"override": ["png"], "import": ["file", "frames", "kit"], "mask-import": ["png"],
                                      "plate-import": ["png"], "extend": ["piece"], "new": ["from_parameters"],
-                                     "inbox": ["file"], "gen": ["reference", "init"]}
+                                     "inbox": ["file"], "gen": ["reference", "init"], "attach": ["findings", "image"]}
 
 
 def test_every_file_input_has_a_multipart_test(server: Server) -> None:

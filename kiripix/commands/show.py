@@ -8,7 +8,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from kiripix.commands.contract import Context, Outcome
 from kiripix.commands.decisions import DecisionOut, NoteOut, current_decisions
 from kiripix.commands.registry import CliMeta, command
-from kiripix.core import emotions, notes, sheets, sources, things
+from kiripix.core.errors import KiripixError
+from kiripix.core import emotions, notes, sheets, sources, things, variant_review
+from kiripix.core.variant_review import AttachedFinding, VariantCall
 from kiripix.core.assets import Asset, load_asset, wearables_of
 from kiripix.core.graph import STAMP_FILE, AssetGraph, Status
 from kiripix.core.hashing import HashCache
@@ -28,6 +30,21 @@ class ShowInput(BaseModel):
     asset: str = Field(description="The Asset ID, such as room.queen_west_alley.")
 
 
+class VerdictOut(BaseModel):
+    id: str
+    verdict: Literal["reject", "note"]
+    note: str
+
+
+class RemovedReviewOut(BaseModel):
+    variant: str = Field(description="A Variant that has a verdict or attachment but whose file is gone.")
+    scope: variant_review.Scope = Field(description="The place it was in, as `pick` names it (all null: the Source).")
+    verdicts: list[VerdictOut]
+    notes: list[VerdictOut]
+    findings: list[AttachedFinding]
+    images: list[str]
+
+
 class VariantOut(BaseModel):
     name: str
     file: str = Field(description="The file, relative to the Project.")
@@ -38,6 +55,18 @@ class VariantOut(BaseModel):
                                            "refuses it without --allow-empty.")
     opaque: float | None = Field(None, description="For an image a Provider's call made: the share of its pixels with "
                                                    "alpha > 0, 0 to 1; null for one imported.")
+    verdicts: list["VerdictOut"] = Field(default_factory=list, description="The Owner's `reject` verdicts on it (`verdict`), "
+                                                                           "oldest first.")
+    notes: list["VerdictOut"] = Field(default_factory=list, description="Notes on it with no verdict (`verdict ... note`), "
+                                                                         "oldest first.")
+    findings: list[AttachedFinding] = Field(default_factory=list, description="The findings agents attached (`attach`), every "
+                                                                             "attach's, oldest first, each with the `attachment` "
+                                                                             "that stored it and its `position` box.")
+    images: list[str] = Field(default_factory=list, description="The images attached to it, relative to the Project, served "
+                                                                "at /files/<path>.")
+    call: VariantCall | None = Field(None, description="The Provider call that made it (`gen`): its id, Provider, prompt and "
+                                                       "inputs with their paths and `role` (`reference`, `canvas`...), so the "
+                                                       "layout reference can be drawn over it. Null for an image imported.")
 
     def mark(self) -> str:
         return f" (empty: {self.opaque or 0:.1%} opaque)" if self.empty else ""
@@ -160,6 +189,12 @@ class ShowData(BaseModel):
     wearables: list[WearableOut] = Field(
         [], description="A body's Wearables, by stacking order and then ID. Empty for an Asset that has none.")
     variants: list[VariantOut]
+    pieces: list[VariantOut] = Field(
+        default_factory=list, description="The extend pieces: candidates `gen --side` kept and pieces joined, named by hash. "
+                                          "`verdict` and `attach` take them with --piece.")
+    removed_reviews: list[RemovedReviewOut] = Field(
+        default_factory=list, description="Verdicts, notes and attachments of Variants that are no longer on disk: a verdict "
+                                          "survives deleting its Variant.")
     picked: str | None
     looks: list[LookOut] = Field(description="A room's Looks that have a stored edit (`import --look`): their edits and "
                                              "the picked one, or null.")
@@ -223,11 +258,44 @@ class ShowData(BaseModel):
         return "\n".join(lines)
 
 
-def _variant(project: Project, asset: Asset, names: dict[str, str], name: str, path: Path) -> VariantOut:
+def _verdicts(lines: list[variant_review.VerdictLine]) -> list[VerdictOut]:
+    return [VerdictOut(id=v.id, verdict=v.verdict, note=v.note) for v in lines]
+
+
+def _variant(project: Project, asset: Asset, names: dict[str, str], name: str, path: Path,
+             place: variant_review.Scope | None = None, reviews: variant_review.Reviews | None = None,
+             calls: dict[str, VariantCall] | None = None) -> VariantOut:
+    """One stored file. `place` (the Source's is `Scope()`), `reviews` and `calls` add what the Owner's review and the call
+    that made it say: only the places `pick` chooses in have them."""
     record = sources.imported_record(asset, path) if path.suffix == ".png" else None
+    held = reviews.of(place, path.stem) if reviews is not None and place is not None else None
     return VariantOut(name=name, file=project.relative(path),
                       imported_as=names.get(path.relative_to(asset.dir).as_posix()), size=path.stat().st_size,
-                      empty=bool(record and record.empty), opaque=record.opaque if record else None)
+                      empty=bool(record and record.empty), opaque=record.opaque if record else None,
+                      verdicts=_verdicts(held.verdicts) if held else [], notes=_verdicts(held.notes) if held else [],
+                      findings=held.findings if held else [],
+                      images=[project.relative(asset.dir / i) for i in held.images] if held else [],
+                      call=calls.get(path.stem) if calls is not None and place is not None else None)
+
+
+def _removed_reviews(project: Project, asset: Asset, graph: AssetGraph, reviews: variant_review.Reviews,
+                     ) -> list[RemovedReviewOut]:
+    """The reviews of Variants whose file is gone from the place they were made in (a rejected one that was deleted): the
+    verdict stays. Where each place's files live is `variants_in`'s to say."""
+    places: dict[str, set[str]] = {}
+    found: list[RemovedReviewOut] = []
+    for name, held in reviews.items():
+        key = held.scope.key()
+        if key not in places:
+            try:
+                places[key] = set(variant_review.variants_in(project, asset, held.scope, graph))
+            except KiripixError:
+                places[key] = set()  # the place itself is gone (an undeclared state): so are its Variants
+        if name not in places[key]:
+            found.append(RemovedReviewOut(variant=name, scope=held.scope, verdicts=_verdicts(held.verdicts),
+                                          notes=_verdicts(held.notes), findings=held.findings,
+                                          images=[project.relative(asset.dir / i) for i in held.images]))
+    return found
 
 
 def _wearables(project: Project, asset: Asset, cache: HashCache) -> list[WearableOut]:
@@ -370,6 +438,8 @@ def show(arguments: ShowInput, context: Context) -> Outcome[ShowData]:
     takes_variants = sources.takes_pick(graph)
     variants = sources.variants(asset) if takes_variants or sources.takes_sheets(asset) else {}  # a sprite's: `gen --image`
     names = sources.imported_names(asset)
+    reviewed = variant_review.reviews(asset)  # the verdicts and attachments, and the calls: each file read once
+    made = variant_review.calls(asset)
     look_picks = sources.picked_look_edits(graph)
     state_picks = sources.picked_states(graph)
     emotion_picks = emotions.picked_emotions(graph)
@@ -383,22 +453,25 @@ def show(arguments: ShowInput, context: Context) -> Outcome[ShowData]:
         body=BodyOut(size=project.settings.body.size, dash=project.settings.body.dash),
         tile=project.settings.project.tile,
         wearables=_wearables(project, asset, cache),
-        variants=[_variant(project, asset, names, name, path) for name, path in variants.items()],
+        variants=[_variant(project, asset, names, name, path, variant_review.Scope(), reviewed, made) for name, path in variants.items()],
+        pieces=[_variant(project, asset, names, name, path, variant_review.Scope(piece=True), reviewed, made)
+                for name, path in variant_review.variants_in(project, asset, variant_review.Scope(piece=True)).items()],
+        removed_reviews=_removed_reviews(project, asset, graph, reviewed),
         picked=sources.picked(graph) if takes_variants else None,
         looks=[LookOut(look=look, picked=look_picks.get(look),
-                       variants=[_variant(project, asset, names, name, path)
+                       variants=[_variant(project, asset, names, name, path, variant_review.Scope(look=look), reviewed, made)
                                  for name, path in sources.look_variants(asset, look).items()])
                for look in sources.looks_with_edits(asset)],
         default_state=sources.default_state(graph) if asset.kind == "prop" else None,
         states=[StateOut(state=state.id, width=state.width, height=state.height, picked=state_picks.get(state.id),
-                         variants=[_variant(project, asset, names, name, path)
+                         variants=[_variant(project, asset, names, name, path, variant_review.Scope(state=state.id), reviewed, made)
                                    for name, path in sources.state_variants(asset, state).items()],
                          images=_state_images(project, graph, state.id))
                 for state in sources.declared_states(graph).values()],
         emotions=[EmotionOut(emotion=e.id, picked=emotion_picks[e.id][0] if e.id in emotion_picks else None,
                              made_on=emotion_picks[e.id][1] if e.id in emotion_picks else None,
                              current=e.id in emotion_picks and emotion_picks[e.id][1] == neutral,
-                             variants=[_variant(project, asset, names, name, path)
+                             variants=[_variant(project, asset, names, name, path, variant_review.Scope(emotion=e.id), reviewed, made)
                                        for name, path in emotions.emotion_variants(asset, e).items()],
                              images=_emotion_images(project, graph, e.id))
                   for e in emotions.declared_emotions(graph).values()],

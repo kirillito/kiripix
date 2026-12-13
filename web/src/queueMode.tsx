@@ -7,7 +7,12 @@ import type { Finding, QueueData, QueueStop } from "./api";
 // A stop is the same while its Asset, Stage and kind of stop are, whatever its text or hash does meanwhile.
 export function stopKey(stop: QueueStop): string {
   const at = stop.position;
-  const where = stop.type === "finding" ? [stop.code, at?.file, at?.x, at?.y, at?.field].join(",") : "";
+  const where =
+    stop.type === "finding"
+      ? [stop.code, at?.file, at?.x, at?.y, at?.field].join(",")
+      : stop.type === "variant"
+        ? [stop.variant, JSON.stringify(stop.scope ?? {})].join(",") // the same image in two places is two Variants
+        : "";
   return [stop.asset, stop.stage ?? "", stop.type, where].join("|");
 }
 
@@ -23,7 +28,7 @@ export function stopFinding(stop: QueueStop): Finding {
   };
 }
 
-const TYPE_LABEL: Record<QueueStop["type"], string> = { review: "Review", input: "Input", finding: "Finding" };
+const TYPE_LABEL: Record<QueueStop["type"], string> = { review: "Review", input: "Input", finding: "Finding", variant: "Variant" };
 
 export function QueueButton(props: { count: number | null; active: boolean; onClick: () => void; testid: string }) {
   return (

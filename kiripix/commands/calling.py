@@ -55,22 +55,39 @@ def _owner_refusal(command: Command[Any, Any], context: Context) -> Outcome[Any]
 
     `KIRIPIX_TEST_OWNER=1` stands in for the Owner in the test harness, and nowhere else.
     """
-    if command.kind != "owner-only" or context.interactive or os.environ.get("KIRIPIX_TEST_OWNER") == "1":
+    if command.kind != "owner-only":
+        return None
+    return _refuse_unless_owner(command.name, context)
+
+
+def _refuse_unless_owner(name: str, context: Context) -> Outcome[Any] | None:
+    if context.interactive or os.environ.get("KIRIPIX_TEST_OWNER") == "1":
         return None
     if context.via == "rest":
         finding = Finding(
             code="owner.required",
-            message=f"'{command.name}' is the Owner's own judgement, and this request has no valid session token",
+            message=f"'{name}' is the Owner's own judgement, and this request has no valid session token",
             owner_action="Do it in the UI that `kiripix ui` opened, or run it yourself at an interactive terminal: "
                          f"{context.command_line}",
         )
         return Outcome(None, [finding], ExitCode.NEEDS_OWNER)
     finding = Finding(
         code="owner.required",
-        message=f"'kiripix {command.name}' is the Owner's own judgement, and this isn't an interactive terminal",
+        message=f"'kiripix {name}' is the Owner's own judgement, and this isn't an interactive terminal",
         owner_action=f"Run it yourself at an interactive terminal, or in the UI: {context.command_line}",
     )
     return Outcome(None, [finding], ExitCode.NEEDS_OWNER)
+
+
+def require_owner(name: str, context: Context, *, over_rest_only: bool = False) -> None:
+    """The owner-only guard for part of a Command (ticket 0420): `verdict reject`, and `pick` over REST. Raises the same
+    `owner.required` finding (exit 3) as an owner-only Command. `over_rest_only`: the CLI isn't guarded, as `pick` always
+    was for an agent's terminal; only a request without the session token is refused."""
+    if over_rest_only and context.via != "rest":
+        return
+    refusal = _refuse_unless_owner(name, context)
+    if refusal is not None:
+        raise KiripixError(refusal.findings, refusal.exit_code)
 
 
 def _note_owner_time(command: Command[Any, Any], arguments: BaseModel, context: Context, started: float) -> None:

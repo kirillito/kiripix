@@ -540,3 +540,17 @@ def test_transparent_sends_a_transparent_background_and_records_it_and_a_provide
     assert bodies[0]["background"] == "transparent" and bodies[0]["output_format"] == "png"
     assert "background" not in bodies[1]
     assert [entry.get("transparent") for entry in history(project, "prop/bench")] == [True, None]
+
+
+def test_approve_list_gives_the_ui_each_calls_prompt_references_canvas_estimate_and_budget(project: Kiripix) -> None:
+    """The pending-call card of the UI (ticket 0420, for 0419): everything it shows comes from `approve --list`."""
+    from test_contract import _pending_call
+
+    call = _pending_call(project)
+
+    [pending] = project.json("approve", "--list", owner=True)["data"]["pending"]
+
+    assert pending["id"] == call and "a bench" in pending["prompt"]
+    assert isinstance(pending["inputs"], list) and all({"path", "sha256", "role"} <= set(i) for i in pending["inputs"])
+    assert "x" in pending["size"] and isinstance(pending["estimated_usd"], float | int)
+    assert pending["remaining_usd"] is not None and pending["budget_usd_month"] is not None

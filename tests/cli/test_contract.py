@@ -97,6 +97,13 @@ def _extend_ready(project: Kiripix) -> None:
     project.json("pick", "room.alley", _imported(project))
 
 
+def _findings_file(project: Kiripix) -> str:
+    (project.cwd / "findings.json").write_text(json.dumps({"findings": [{
+        "code": "paint.seam", "severity": "error", "message": "a seam",
+        "position": {"x": 0, "y": 0, "width": 2, "height": 2}, "fix": "kiripix show room.alley"}]}), encoding="utf-8")
+    return "findings.json"
+
+
 def _character_files(project: Kiripix) -> None:
     """A character with a Model, a clip source and the rigged file imported."""
     fixtures = Path(__file__).parent.parent / "fixtures" / "characters"
@@ -198,6 +205,8 @@ SAMPLES: dict[str, Callable[[Kiripix], list[str]]] = {
     "mask-import": lambda p: (_room_image(p), ["mask-import", "room.alley", "in.png"])[1],
     "plate-import": lambda p: (_room_image(p), ["plate-import", "room.alley", "in.png"])[1],
     "pick": lambda p: (_imported(p), ["pick", "room.alley", _imported(p)])[1],
+    "verdict": lambda p: ["verdict", "room.alley", _imported(p), "note", "--note", "too dark"],
+    "attach": lambda p: ["attach", "room.alley", _imported(p), _findings_file(p), "--image", "in.png"],
     "check": lambda p: (make_demo(p), ["check", "--match", "demo.a"])[1],
     "show": lambda p: (_character_files(p), ["show", "character.hero"])[1],
     "preview": lambda p: (sketched(p), ["preview", "sketch.a", "--stage", "draw", "--region", "0,0,4,4", "--grid", "2"])[1],

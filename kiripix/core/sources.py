@@ -9,6 +9,7 @@ builds its Model from. The caller holds the Asset lock.
 """
 
 import re
+from datetime import UTC, datetime
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, ValidationError
@@ -155,6 +156,12 @@ class ImportedName(BaseModel):
     empty: bool | None = None  # True: under `[providers] empty_below` when stored; `pick` refuses it without --allow-empty
 
 
+def arrived() -> str:
+    """When a Variant came in, UTC to the millisecond: the `at` of its first `imported.jsonl` line, which `queue` compares with
+    the Pick's time (ticket 0420). A file's mtime isn't one: a clone or a checkout resets it."""
+    return datetime.now(UTC).isoformat(timespec="milliseconds")
+
+
 def _relative(asset: Asset, path: Path) -> str:
     return path.relative_to(asset.dir).as_posix()
 
@@ -192,7 +199,8 @@ def import_file(asset: Asset, file: Path, shown: str, role: str) -> tuple[str, P
     name, path, created = _import(asset, file, shown, role)
     if imported_as(asset, path) != file.name:
         atomic.append_jsonl_many(asset.dir / IMPORTED_FILE, [
-            {"schema_version": IMPORTED_SCHEMA_VERSION, "file": _relative(asset, path), "imported_as": file.name}])
+            {"schema_version": IMPORTED_SCHEMA_VERSION, "file": _relative(asset, path), "imported_as": file.name,
+             "at": arrived()}])
     return name, path, created
 
 
@@ -219,7 +227,7 @@ def import_generated_variant(asset: Asset, file: Path, shown: str, provider: str
     name, path, created = import_variant(asset, file, shown)
     atomic.append_jsonl_many(asset.dir / IMPORTED_FILE, [
         {"schema_version": IMPORTED_SCHEMA_VERSION, "file": _relative(asset, path), "imported_as": shown,
-         "provider": provider, "call": call}])
+         "provider": provider, "call": call, "at": arrived()}])
     return name, path, created
 
 
@@ -399,7 +407,8 @@ def import_look(project: Project, asset: Asset, file: Path, shown: str, role: st
     name, path, created = _store_image(asset.dir / LOOKS_DIR / look, file, shown)
     if imported_as(asset, path) != file.name:
         atomic.append_jsonl_many(asset.dir / IMPORTED_FILE, [
-            {"schema_version": IMPORTED_SCHEMA_VERSION, "file": _relative(asset, path), "imported_as": file.name}])
+            {"schema_version": IMPORTED_SCHEMA_VERSION, "file": _relative(asset, path), "imported_as": file.name,
+             "at": arrived()}])
     return name, path, created
 
 
@@ -470,7 +479,8 @@ def import_state(project: Project, asset: Asset, file: Path, shown: str, role: s
     name, path, created = _store_image(asset.dir / prop_states.STATES_DIR / declared.folder, file, shown)
     if imported_as(asset, path) != file.name:
         atomic.append_jsonl_many(asset.dir / IMPORTED_FILE, [
-            {"schema_version": IMPORTED_SCHEMA_VERSION, "file": _relative(asset, path), "imported_as": file.name}])
+            {"schema_version": IMPORTED_SCHEMA_VERSION, "file": _relative(asset, path), "imported_as": file.name,
+             "at": arrived()}])
     return declared, name, path, created
 
 

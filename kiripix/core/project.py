@@ -221,6 +221,8 @@ GITATTRIBUTES = [
     "**/decisions/*.jsonl merge=union text eol=lf",
     "imported.jsonl merge=union text eol=lf",
     "notes.jsonl merge=union text eol=lf",
+    "verdicts.jsonl merge=union text eol=lf",
+    "attachments.jsonl merge=union text eol=lf",
 ]
 
 GITIGNORE = ["work/", ".kiripix/", ".env"]

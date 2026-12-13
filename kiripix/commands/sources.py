@@ -5,6 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from kiripix.commands.calling import require_owner
 from kiripix.commands.contract import Context, Outcome
 from kiripix.commands.registry import CliMeta, LockNeeds, command
 from kiripix.core import atlas, editof, emotions, gen_sprite, loopedits, loopkit, sheets, sounds, sources, things
@@ -431,7 +432,7 @@ class PickData(BaseModel):
 @command(
     "pick",
     summary="Pick one of an Asset's Variants as its Source (records the Pick Decision). A Variant a Provider's call gave "
-            "empty is refused without --allow-empty.",
+            "empty is refused without --allow-empty. Over REST it needs the session token (`owner.required`).",
     input=PickInput,
     output=PickData,
     kind="writing",
@@ -440,6 +441,7 @@ class PickData(BaseModel):
     locks=LockNeeds(asset=_asset_lock),
 )
 def pick(arguments: PickInput, context: Context) -> Outcome[PickData]:
+    require_owner("pick", context, over_rest_only=True)  # the UI's pick is the Owner's verdict (ticket 0420)
     project = find_project(context.cwd)
     asset = load_asset(project, arguments.asset)
     if not arguments.allow_empty:

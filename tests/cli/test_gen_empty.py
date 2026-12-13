@@ -122,7 +122,7 @@ def test_show_and_queue_mark_the_empty_variants(project: Kiripix) -> None:
     assert shown[empty]["empty"] is True and shown[empty]["opaque"] == 0.0
     assert shown[normal]["empty"] is False and shown[normal]["opaque"] == 1.0
     assert f"variant {empty} (empty: 0.0% opaque)" in project("show", PROP).stdout
-    [stop] = [s for s in project.json("queue")["data"]["stops"] if s["asset"] == PROP]
+    [stop] = [s for s in project.json("queue")["data"]["stops"] if s["asset"] == PROP and s["type"] == "finding"]  # the Variants are `variant` stops too (0420)
     assert stop["code"] == "gen.variant_empty" and stop["stage"] == "source" and stop["type"] == "finding"
     assert stop["empty_variants"] == [{"variant": empty, "opaque": 0.0}] and empty in stop["reason"]
     assert normal not in stop["reason"]

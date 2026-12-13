@@ -6,7 +6,7 @@ per Asset (Q3 of ticket 0324). Nothing is stored: the queue is derived from the 
 checks and the notes each time, as `status` is (ADR 0005). `queue` and `district` (ticket 0328) both read it here.
 """
 
-from collections.abc import Hashable
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass, field, replace
 from typing import Literal
 
@@ -20,11 +20,11 @@ from kiripix.core.hashing import HashCache
 from kiripix.core.memory import Memory
 from kiripix.core.notes import live_notes
 from kiripix.core.project import Project
-from kiripix.core import sources
+from kiripix.core import sources, variant_review
 from kiripix.core.project_checks import run_project_checks
 from kiripix.recipes.base import PICK, StageSpec
 
-StopType = Literal["review", "input", "finding"]
+StopType = Literal["review", "input", "finding", "variant"]
 
 
 def what_next(graph: AssetGraph, spec: StageSpec, state: StageState) -> tuple[str | None, str | None]:
@@ -70,6 +70,15 @@ class QueueStop(BaseModel):
     empty_variants: list[EmptyVariant] = Field(
         default_factory=list, description="For a `gen.variant_empty` stop (ticket 0412): the Source's Variants marked "
                                           "empty, while the Asset has no Pick, so the Owner doesn't pick one unseen.")
+    variant: str | None = Field(None, description="For a `variant` stop (ticket 0420): the Variant waiting for a verdict. "
+                                                  "`pick` or `verdict ... reject` ends the stop; a note doesn't.")
+    file: str | None = Field(None, description="For a `variant` stop: the Variant's file, relative to the Project (served at "
+                                               "/files/<file>).")
+    scope: variant_review.Scope | None = Field(
+        None, description="For a `variant` stop: the place the Variant is in, as `pick` names it: all null for the Source, else "
+                          "`look`, `state`, `emotion` or `piece: true` (an extend candidate).")
+    error_findings: int = Field(0, description="For a `variant` stop: how many error findings an agent attached to the "
+                                               "Variant (`attach`); more than 0 marks it.")
 
 
 class Fix(BaseModel):
@@ -94,13 +103,13 @@ class Queue(BaseModel):
         """The Asset's stops by type, and its agent-fixable count: what a district's row shows."""
         counts = {"review": 0, "input": 0, "finding": 0}
         for stop in self.stops:
-            if stop.asset == asset:
+            if stop.asset == asset and stop.type != "variant":  # a district row's counts are the three it always had
                 counts[stop.type] += 1
         fixable = next((f.count for f in self.agent_fixable if f.asset == asset), 0)
         return counts, fixable
 
     def counts(self) -> dict[str, int]:
-        found = {"review": 0, "input": 0, "finding": 0}
+        found = {"review": 0, "input": 0, "finding": 0, "variant": 0}
         for stop in self.stops:
             found[stop.type] += 1
         return {**found, "total": len(self.stops), "agent_fixable": sum(f.count for f in self.agent_fixable)}
@@ -202,6 +211,28 @@ def build_queue(project: Project, assets: list[Asset], cache: HashCache, every: 
     return Queue(stops=stops, agent_fixable=fixable, clear=clear, errors=errors)
 
 
+def _variant_stops(project: Project, graph: AssetGraph, stop: Callable[..., QueueStop]) -> list[QueueStop]:
+    """The `variant` stops (ticket 0420): the Asset's Variants waiting for a verdict, in Stage order and then oldest first, so
+    next and previous walk them as they were made."""
+    stages = [s.name for s in graph.kind.stages]
+    found = variant_review.unreviewed(graph)
+    found.sort(key=lambda u: stages.index(u.stage) if u.stage in stages else len(stages))  # stable: place and age stay
+    out: list[QueueStop] = []
+    for u in found:
+        where = u.scope.flags()
+        pick = f"kiripix pick {graph.asset.id} {u.variant}" + (f" {where}" if where else "")
+        if u.scope.piece:
+            pick = f"kiripix extend {graph.asset.id} add {project.relative(u.file)}"  # a piece is joined, not picked
+        reject = f"kiripix verdict {graph.asset.id} {u.variant} reject" + (f" {where}" if where else "") + ' --note "<why>"'
+        out.append(stop(u.stage, "variant", variant=u.variant, file=project.relative(u.file), scope=u.scope,
+                        error_findings=u.error_findings,
+                        reason=f"Variant {u.variant} has no verdict yet"
+                               + (f"; an agent attached {u.error_findings} error finding(s)" if u.error_findings else ""),
+                        owner_action=f"{'Join' if u.scope.piece else 'Pick'} it ({pick}) or reject it with a note ({reject}).",
+                        command=pick, position=Position(asset=graph.asset.id, stage=u.stage, file=project.relative(u.file))))
+    return out
+
+
 def _asset_queue(project: Project, asset: Asset, cache: HashCache, project_findings: list[Finding],
                  states: list[StageState] | None = None, graph: AssetGraph | None = None) -> tuple[list[QueueStop], list[Fix]]:
     graph = graph or AssetGraph(project, asset, cache)
@@ -259,6 +290,7 @@ def _asset_queue(project: Project, asset: Asset, cache: HashCache, project_findi
                           owner_action=f"Pick another Variant (kiripix show {asset.id}), or paint again; for PixelLab, "
                                        "with gen --keep-background", empty_variants=empties))
         stops.sort(key=lambda s: (stages.index(s.stage) if s.stage in stages else len(stages)))
+    stops.extend(_variant_stops(project, graph, stop))  # after the Stage stops: the reviews of what was made
     return stops, fixes
 
 

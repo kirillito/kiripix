@@ -66,6 +66,7 @@ import { DistrictOpen, DistrictView } from "./districtView";
 import { WaitingRooms } from "./waitingRooms";
 import { StylePanel } from "./styleScreen";
 import { stopFinding, stopKey, QueueButton, QueueStrip } from "./queueMode";
+import { PendingCalls, usePendingCalls, VariantReview } from "./variantReview";
 import { WorkStrip, type Working } from "./workStrip";
 import { assetOfPath, Rows } from "./rows";
 import { EMOTION_DECISION, EmotionStrip, FACE_DECISION, FACE_STAGE, PORTRAIT_KIND, PortraitPanel } from "./portraitScreens";
@@ -194,11 +195,14 @@ export function App() {
   // The district view (ticket 0330): the glob it shows, or null. `?district=<glob>` opens it.
   const [district, setDistrict] = useState<string | null>(initialParam("district"));
   const [cursorKey, setCursorKey] = useState<string | null>(null);
+  const [reviewing, setReviewing] = useState(false); // the Variant review screen of the Source, opened outside queue mode (ticket 0419)
+  const [callsOpen, setCallsOpen] = useState(false); // the Provider calls waiting for the Owner
   const matchRef = useRef(match);
   matchRef.current = match;
   const lastIndex = useRef(0);
   const canvas = useRef<PixelCanvas>(null);
   const wearables = useWearables(data.status, data.listRefreshes);
+  const pendingCalls = usePendingCalls(data.listRefreshes);
 
   // One refresh at a time, and one more if something changed meanwhile: what shows is never older than a change. The calls of a refresh
   // are asked together and each answer shows as it lands (ticket 0369). A refresh asked for while one runs is merged into one more.
@@ -996,6 +1000,8 @@ export function App() {
 
   function goHome() {
     setQueueOn(false);
+    setCallsOpen(false);
+    setReviewing(false);
     setDistrict(null);
     setReading({ label: "Opening the room list", since: Date.now() });
     if (selection.current === null) void ask(scopeAfterAction(true));
@@ -1003,6 +1009,8 @@ export function App() {
   }
 
   function open(assetId: string, stageName: string | null) {
+    setCallsOpen(false);
+    setReviewing(false);
     setReading({ label: `Opening ${assetId}`, since: Date.now() });
     if (assetId === selection.current) void ask(scopeAfterAction(false)); // the effect runs only when the Asset changes
     setAsset(assetId);
@@ -1054,6 +1062,7 @@ export function App() {
     if (glob !== undefined && glob !== match) changeMatch(glob);
     lastIndex.current = 0;
     setCursorKey(null);
+    setCallsOpen(false);
     setQueueOn(true);
   };
   const changeMatch = (value: string) => {
@@ -1095,7 +1104,9 @@ export function App() {
       if (isTyping(event.target) || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
       const now = queueKeys.current;
       const key = event.key.toLowerCase();
-      const step = key === "arrowright" || key === "n" ? 1 : key === "arrowleft" || key === "p" ? -1 : 0;
+      // On a Variant's stop `N` is a note and `P` a pick (ticket 0419): only the arrows step.
+      const verdicts = now.stops[now.index]?.type === "variant";
+      const step = key === "arrowright" || (key === "n" && !verdicts) ? 1 : key === "arrowleft" || (key === "p" && !verdicts) ? -1 : 0;
       if (step !== 0) {
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -1117,6 +1128,9 @@ export function App() {
       window.removeEventListener("keydown", onEscape);
     };
   }, [queueOn]);
+
+  const variantStop = queueOn && queueIndex >= 0 && stops[queueIndex].type === "variant" ? stops[queueIndex] : null;
+  const reviewStop = variantStop && show?.asset === variantStop.asset ? variantStop : null;
 
   const stageChecks = readable(
     data.checks.filter((finding) => (finding.position?.stage ?? current) === current),
@@ -1202,6 +1216,11 @@ export function App() {
           active={queueOn}
           onClick={() => (queueOn ? leaveQueue() : openQueue())}
         />
+        {(pendingCalls.calls?.length ?? 0) > 0 && (
+          <button data-testid="calls-open" aria-pressed={callsOpen} onClick={() => setCallsOpen((now) => !now)} title="Provider calls waiting for you">
+            Calls · {pendingCalls.calls?.length}
+          </button>
+        )}
         {district !== null && asset && (
           <button data-testid="district-back" onClick={() => setAsset(null)} title="Back to the district">
             District {district}
@@ -1237,7 +1256,15 @@ export function App() {
         onSee={(ids) => rows.current!.see("list", ids)}
       />
       <main>
-        {(!asset || !show) && district !== null ? (
+        {callsOpen ? (
+          <PendingCalls
+            calls={pendingCalls.calls}
+            disabled={busy}
+            act={work}
+            onChanged={pendingCalls.reload}
+            onClose={() => setCallsOpen(false)}
+          />
+        ) : (!asset || !show) && district !== null ? (
           <DistrictView
             glob={district}
             refreshes={data.listRefreshes}
@@ -1266,6 +1293,17 @@ export function App() {
             crowds={
               <NpcCrowds status={data.status} refreshes={data.listRefreshes} imageVersion={imageVersion} disabled={busy} onOpen={open} onReroll={rerollNpc} />
             }
+          />
+        ) : reviewStop && show ? (
+          <VariantReview
+            key={stopKey(reviewStop)}
+            show={show}
+            scope={reviewStop.scope ?? {}}
+            variant={reviewStop.variant ?? null}
+            standalone={false}
+            refreshes={data.refreshes}
+            disabled={busy}
+            act={work}
           />
         ) : isSound && show ? (
           <SoundScreen
@@ -1346,8 +1384,27 @@ export function App() {
           </div>
         ) : isProp && sideBySide ? (
           <SideBySide show={show} imageVersion={imageVersion} />
+        ) : isSource && reviewing ? (
+          <VariantReview
+            key={asset}
+            show={show}
+            scope={{}}
+            variant={null}
+            standalone
+            refreshes={data.refreshes}
+            disabled={busy}
+            act={work}
+            onClose={() => setReviewing(false)}
+          />
         ) : isSource ? (
-          <VariantGrid show={gridShow ?? show} onPick={pick} onImport={(files) => void importFiles(files)} />
+          <div className="source-screen">
+            {show.variants.length > 0 && (
+              <button data-testid="review-open" className="source-review" onClick={() => setReviewing(true)} title="Look at the Variants side by side">
+                Review the Variants
+              </button>
+            )}
+            <VariantGrid show={gridShow ?? show} onPick={pick} onImport={(files) => void importFiles(files)} />
+          </div>
         ) : (
           <CanvasView
             canvas={canvas}

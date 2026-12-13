@@ -751,6 +751,24 @@ def _migrate(document: dict[str, Any], file: str, current: int, migrations: dict
     return document
 
 
+# `verdicts.jsonl` and `attachments.jsonl` (ticket 0420): one object per line, each with its own schema_version. No migration
+# yet: version 1 is the first.
+VERDICT_SCHEMA_VERSION = 1
+ATTACHMENT_SCHEMA_VERSION = 1
+VERDICT_MIGRATIONS: dict[int, Migration] = {}
+ATTACHMENT_MIGRATIONS: dict[int, Migration] = {}
+
+
+def migrate_verdict_line(document: dict[str, Any], file: str) -> dict[str, Any]:
+    """Pure: a `verdicts.jsonl` line of any older schema_version as one of VERDICT_SCHEMA_VERSION; a newer one is refused."""
+    return _migrate(document, file, VERDICT_SCHEMA_VERSION, VERDICT_MIGRATIONS)
+
+
+def migrate_attachment_line(document: dict[str, Any], file: str) -> dict[str, Any]:
+    """Pure: an `attachments.jsonl` line of any older schema_version as one of ATTACHMENT_SCHEMA_VERSION; a newer is refused."""
+    return _migrate(document, file, ATTACHMENT_SCHEMA_VERSION, ATTACHMENT_MIGRATIONS)
+
+
 def ramp_table_findings(ramps: list[RampSpec], palette: list[tuple[int, int, int]] | None,
                         file: str = "kiripix.toml") -> list[Finding]:
     """What is wrong with the ramp table: a name twice (`ramps.name_twice`), an `rgb` of the wrong length

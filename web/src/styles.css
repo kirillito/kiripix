@@ -1227,3 +1227,178 @@ kbd {
 .sound-recordings, .sound-files { margin: 4px 0; }
 .sound-recordings { list-style: none; padding: 0; }
 .sound-log { display: none; }
+
+/* The Variant review screen and the pending calls (ticket 0419). */
+.source-screen {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.source-screen .variants {
+  flex: 1;
+  min-height: 0;
+}
+
+.source-review {
+  align-self: flex-start;
+  margin: 8px 12px 0;
+}
+
+.vr,
+.calls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 100%;
+  overflow: auto;
+  padding: 8px 12px;
+}
+
+.vr-bar {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.vr-bar label {
+  align-items: center;
+  display: flex;
+  gap: 4px;
+}
+
+.vr-panes {
+  display: flex;
+  flex: 1;
+  gap: 10px;
+  min-height: 200px;
+}
+
+.vr-figure {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  min-width: 0;
+}
+
+.vr-full {
+  flex: 2;
+}
+
+.vr-game {
+  flex: 1;
+}
+
+.vr-figure figcaption {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.vr-pane {
+  background: repeating-conic-gradient(#202229 0 25%, #1a1b20 0 50%) 0 0 / 16px 16px;
+  border: 1px solid var(--line);
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  position: relative;
+  touch-action: none;
+}
+
+.vr-stack {
+  position: absolute;
+}
+
+.vr-stack img {
+  display: block;
+  left: 0;
+  position: absolute;
+  top: 0;
+}
+
+.vr-box {
+  border: 2px solid var(--accent);
+  box-sizing: border-box;
+  pointer-events: none;
+  position: absolute;
+}
+
+.vr-box[data-severity="error"] {
+  border-color: var(--failed);
+}
+
+.vr-details {
+  max-height: 34%;
+  overflow: auto;
+}
+
+.vr-details p,
+.vr-findings {
+  margin: 2px 0;
+}
+
+.vr-findings {
+  padding-left: 18px;
+}
+
+.vr-tag {
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  margin-right: 6px;
+  padding: 0 6px;
+}
+
+.vr-reject,
+.vr-refused {
+  border-color: var(--failed);
+  color: var(--failed);
+}
+
+.vr-attached {
+  display: flex;
+  gap: 8px;
+  overflow: auto;
+}
+
+.vr-prompt {
+  margin: 4px 0;
+  white-space: pre-wrap;
+}
+
+.vr-actions {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+}
+
+.vr-actions input {
+  flex: 1;
+}
+
+.call {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  padding: 8px 12px;
+}
+
+.call h2 {
+  font-size: 14px;
+  margin: 0 0 4px;
+}
+
+.call-inputs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.call-thumb {
+  margin: 0;
+}
+
+.call-thumb img {
+  display: block;
+  height: 96px;
+  object-fit: contain;
+  width: 96px;
+}

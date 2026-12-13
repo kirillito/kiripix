@@ -32,6 +32,7 @@ class QueueCounts(BaseModel):
     review: int
     input: int
     finding: int
+    variant: int = Field(0, description="Variants waiting for a verdict (ticket 0420).")
     total: int
     agent_fixable: int = Field(description="Findings an agent can fix: not stops, counted here and per Asset.")
     assets_clear: list[str] = Field(description="The Assets with nothing waiting and nothing agent-fixable.")
@@ -53,12 +54,14 @@ class QueueData(BaseModel):
             if stop.owner_action and stop.owner_action != what:
                 lines.append(f"           {stop.owner_action}")
             lines.extend(f"           note: {n.text}" for n in stop.notes)
+            if stop.type == "variant":
+                lines.append(f"           {stop.file}")
             lines.extend(f"           empty: Variant {e.variant} ({e.opaque:.1%} opaque); pick refuses it"
                          for e in stop.empty_variants)
         for asset in self.agent_fixable:
             lines.append(f"agent    {asset.asset}: {asset.count} finding(s) an agent can fix")
         c = self.counts
-        lines.append(f"{c.total} stop(s): {c.review} review, {c.input} input, {c.finding} finding; "
+        lines.append(f"{c.total} stop(s): {c.review} review, {c.input} input, {c.finding} finding, {c.variant} variant; "
                      f"{c.agent_fixable} agent-fixable; {len(c.assets_clear)} Asset(s) clear")
         return "\n".join(lines)
 

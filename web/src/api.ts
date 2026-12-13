@@ -112,6 +112,40 @@ export interface FileEntry {
   size?: number;
 }
 
+// A Variant's review (tickets 0420, 0419): the Owner's verdicts and notes, the findings and images an agent attached, and the Provider call
+// that made it. `scope` names its place as `pick` does; no key set: the Source.
+export interface ReviewScope {
+  look?: string | null;
+  loop?: string | null;
+  frame?: number | null;
+  state?: string | null;
+  emotion?: string | null;
+  piece?: boolean | null;
+}
+
+export interface VerdictEntry {
+  id: string;
+  verdict: "reject" | "note";
+  note: string;
+}
+
+export interface VariantCall {
+  call: string;
+  provider: string;
+  model: string;
+  prompt: string;
+  inputs: { path: string; sha256: string; role: string }[];
+}
+
+export interface VariantEntry extends FileEntry {
+  empty?: boolean;
+  verdicts?: VerdictEntry[];
+  notes?: VerdictEntry[];
+  findings?: { attachment: string; finding: Finding }[];
+  images?: string[];
+  call?: VariantCall | null;
+}
+
 export interface HeldThing {
   thing: string;
   variants: FileEntry[];
@@ -128,7 +162,8 @@ export interface ShowData {
   base?: string | null; // the character this one is made from
   resolution: [number, number];
   body: Body;
-  variants: FileEntry[];
+  variants: VariantEntry[];
+  pieces?: VariantEntry[]; // an extend's candidates and joined pieces
   picked: string | null;
   clip_sources: (FileEntry & { from_base: boolean })[]; // a character's animation files, by file stem; from_base: in the base's folder
   rigged: FileEntry | null; // a character's rigged file
@@ -139,7 +174,7 @@ export interface ShowData {
     width: number;
     height: number;
     picked: string | null;
-    variants: FileEntry[];
+    variants: VariantEntry[];
     images?: { stage: string; image: string | null; input_image: string | null }[]; // per Stage, this state's built images
   }[]; // a Prop's other states
   emotions?: {
@@ -147,10 +182,10 @@ export interface ShowData {
     picked: string | null;
     made_on: string | null;
     current: boolean;
-    variants: FileEntry[];
+    variants: VariantEntry[];
     images?: { stage: string; image: string | null; input_image: string | null }[]; // per Stage, this emotion's built images
   }[]; // a portrait's emotions
-  looks?: { look: string; variants: FileEntry[]; picked: string | null }[]; // a room's Looks that have a stored edit
+  looks?: { look: string; variants: VariantEntry[]; picked: string | null }[]; // a room's Looks that have a stored edit
   sheets?: (FileEntry & { png_count: number | null })[]; // a sprite's imported sheets, named by hash
   tile?: number; // the Project's tile, px (`project.tile`)
   wearables?: { asset: string; order: number }[]; // a body's Wearables, by `order`
@@ -163,7 +198,7 @@ export interface QueueStop {
   asset: string;
   kind: string;
   stage: string | null;
-  type: "review" | "input" | "finding";
+  type: "review" | "input" | "finding" | "variant";
   input_hash: string | null;
   reason: string | null;
   owner_action: string | null;
@@ -172,12 +207,38 @@ export interface QueueStop {
   severity: string | null;
   position: Position | null;
   notes: { id: string; text: string }[]; // the Stage's live hand-over notes, oldest first
+  variant?: string | null; // a `variant` stop: the Variant waiting for a verdict
+  file?: string | null; // ... its file, relative to the Project
+  scope?: ReviewScope | null; // ... its place, as `pick` names it
+  error_findings?: number; // ... how many error findings an agent attached to it
+}
+
+// A Provider call waiting for the Owner (`approve --list`).
+export interface PendingCall {
+  id: string;
+  time: string;
+  asset: string;
+  target: string;
+  provider: string;
+  model: string;
+  size: string;
+  quality: string;
+  count: number;
+  prompt: string;
+  inputs: { path: string; sha256: string; role: string }[];
+  estimated_usd: number;
+  remaining_usd: number;
+  budget_usd_month: number;
+  estimated_generations?: number | null;
+  generations_month?: number | null;
+  remaining_generations?: number | null;
+  operation?: string | null;
 }
 
 export interface QueueData {
   stops: QueueStop[];
   agent_fixable: { asset: string; count: number; fixes: { stage: string | null; code: string; command: string }[] }[];
-  counts: { review: number; input: number; finding: number; total: number; agent_fixable: number; assets_clear: string[] };
+  counts: { review: number; input: number; finding: number; variant?: number; total: number; agent_fixable: number; assets_clear: string[] };
 }
 
 // A district's room, Exit and Link (`district`, ticket 0328): the view shows them as the Probe gives them.

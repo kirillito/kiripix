@@ -275,7 +275,7 @@ export class Rows {
       data: {
         stops,
         agent_fixable: fixable,
-        counts: { review: count("review"), input: count("input"), finding: count("finding"), total: stops.length, agent_fixable: agent, assets_clear: clear },
+        counts: { review: count("review"), input: count("input"), finding: count("finding"), variant: count("variant"), total: stops.length, agent_fixable: agent, assets_clear: clear },
       },
       findings,
     };
