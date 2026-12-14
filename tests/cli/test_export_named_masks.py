@@ -104,7 +104,7 @@ func _init() -> void:
 
 @pytest.mark.godot
 def test_godot_reads_the_painted_pixels_of_a_named_mask_exactly(project: Kiripix) -> None:
-    """Marked: real Godot 4.7 reads `masks/cover.png` through `Texture2D.get_image()`."""
+    """Marked: real Godot 4.8 reads `masks/cover.png` through `Texture2D.get_image()`."""
     cover_room(project)
     project.json("export", ROOM)
     game = project.cwd / "game"

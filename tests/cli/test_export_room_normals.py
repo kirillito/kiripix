@@ -123,7 +123,7 @@ func _init() -> void:
 
 @pytest.mark.godot
 def test_godot_loads_the_scene_and_the_plate_has_a_normal_texture(project: Kiripix) -> None:
-    """Marked: real Godot 4.7 loads the scene; the Plate and each Layer show a CanvasTexture with a normal map."""
+    """Marked: real Godot 4.8 loads the scene; the Plate and each Layer show a CanvasTexture with a normal map."""
     with_normals(project)
     project.json("export", ROOM)
     game = project.cwd / "game"

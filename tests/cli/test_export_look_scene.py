@@ -311,7 +311,7 @@ func _init() -> void:
 
 @pytest.mark.godot
 def test_godot_loads_the_scene_with_a_look_and_reads_its_nodes_back(project: Kiripix) -> None:
-    """Marked: real Godot 4.7 loads the scene headlessly; the Look's cleared body is on, its added body and region are off."""
+    """Marked: real Godot 4.8 loads the scene headlessly; the Look's cleared body is on, its added body and region are off."""
     gate_room(project)
     decide_place(project, "marker", {"id": "lamp.gate", "type": "light", "x": 24, "y": 12, "colour": "#FFAA00",
                                      "radius": 20, "energy": 1.0, "look": LOOK})

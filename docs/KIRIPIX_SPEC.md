@@ -181,7 +181,7 @@ foreground = { derived = true }
 [export.godot]
 project = "C:/Workspace/my-rpg"
 root = "res://kiripix"         # everything Kiripix writes goes under here, Manifest included, except sounds ([sound] folder, ADR 0016)
-version = "4.7"                # pinned at M0: Godot 4.7 (4.7.2-stable); see docs/versions.md
+version = "4.8"                # pinned: Godot 4.8 (4.8-stable, from 2026-12-13; 4.7 at M0); see docs/versions.md
 
 [extend]                       # `kiripix extend <id> canvas`: the canvas pasted into the image model (M4)
 canvas = [1376, 768]           # width and height in px

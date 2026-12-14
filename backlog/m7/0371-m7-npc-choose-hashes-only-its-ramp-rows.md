@@ -1,5 +1,5 @@
 ---
-status: todo
+status: dropped
 milestone: M7
 agent: core-engineer
 type: ticket
@@ -24,3 +24,7 @@ once Chapter 1's NPCs exist.
 
 - An input that hashes the rows of `character.ramps` whose `name` is a Part of the base (and their `choices`), not the whole key.
 - CLI seam: adding a ramp row for a Part the base doesn't have leaves `choose` done; changing a choice the NPC uses makes it stale.
+
+## Closed (2026-12-13)
+
+Dropped by the Owner after [0383](0383-m7-gpt-painted-character-textures-trial.md): NPCs are no longer made from a base character in Kiripix, so no crowd of `choose` Stages will go stale.

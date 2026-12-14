@@ -431,7 +431,7 @@ def quantise_normals(normal: U8, levels: int) -> U8:
 
 
 def encode_normals(normal: U8) -> U8:
-    """The normal pass as Godot 4.7 expects it in a `CanvasTexture`'s normal map.
+    """The normal pass as Godot 4.8 expects it in a `CanvasTexture`'s normal map.
 
     Input and output are (H, W, 4) uint8 RGBA, alpha 0 or 255. The input is Blender's camera-space normal pass
     (X right, Y up, Z toward the camera, each as (v + 1) / 2 * 255). The output follows the OpenGL convention that
@@ -439,7 +439,7 @@ def encode_normals(normal: U8) -> U8:
     is Y, +Y up in the image; blue is Z, +Z toward the viewer; a flat normal is (128, 128, 255). Both conventions have
     the same axes, so no channel is flipped. What the encoding does do: a normal facing away from the camera (Z below
     0) can't be stored, so its Z is set to 0 before the vector is renormalised; the length is 1 within the byte's
-    rounding. Alpha 0 pixels stay (0, 0, 0, 0). NOTE: the Y direction is the one thing to confirm in Godot 4.7 under a
+    rounding. Alpha 0 pixels stay (0, 0, 0, 0). NOTE: the Y direction is the one thing to confirm in Godot 4.8 under a
     `PointLight2D` (ticket 0113, the gate); if it lights from the wrong side, flip G here and in the goldens.
     """
     _check_normal(normal)

@@ -83,7 +83,7 @@ foreground = {{ derived = true }}
 [export.godot]
 # project = "C:/Workspace/my-game"   # the Godot project to export into
 root = "res://kiripix"         # everything Kiripix writes goes under here, Manifest included
-version = "4.7"                # the pinned Godot version (docs/versions.md in Kiripix)
+version = "4.8"                # the pinned Godot version (docs/versions.md in Kiripix)
 
 [extend]                       # `kiripix extend <id> canvas`: the canvas pasted into the image model
 canvas = [1376, 768]           # width and height in px

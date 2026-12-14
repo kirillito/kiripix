@@ -130,7 +130,7 @@ func _init() -> void:
 
 @pytest.mark.godot
 def test_godot_reads_the_solid_mask_and_counts_the_same_set_pixels(project: Kiripix) -> None:
-    """Marked: real Godot 4.7 reads `masks/solid.png` through `Texture2D.get_image()` and counts what Kiripix counts."""
+    """Marked: real Godot 4.8 reads `masks/solid.png` through `Texture2D.get_image()` and counts what Kiripix counts."""
     folder = exportable_room(project)
     project.json("export", ROOM)
     game = project.cwd / "game"

@@ -427,7 +427,7 @@ func _init() -> void:
 
 @pytest.mark.godot
 def test_godot_swapping_one_row_of_ramps_png_changes_only_that_parts_pixels(project: Kiripix) -> None:
-    """Marked: real Godot 4.7 loads the scene and `ramps.png` headlessly. A canvas shader needs a window, so the script applies
+    """Marked: real Godot 4.8 loads the scene and `ramps.png` headlessly. A canvas shader needs a window, so the script applies
     the shader's rule (`swap.gdshader`, written to the game too, for the Owner's window) to the atlas itself."""
     exportable_parts(project)
     project.json("export", HERO)
@@ -485,7 +485,7 @@ func _init() -> void:
 
 @pytest.mark.godot
 def test_godot_imports_and_draws_the_indexed_colour_atlas_unchanged(project: Kiripix) -> None:
-    """Marked: the exported scene's texture, as real Godot 4.7 imports it, holds the pixels the indexed PNG decodes to."""
+    """Marked: the exported scene's texture, as real Godot 4.8 imports it, holds the pixels the indexed PNG decodes to."""
     folder = exportable_character(project)
     project.json("export", HERO)
     game = project.cwd / "game"
@@ -507,7 +507,7 @@ def test_godot_imports_and_draws_the_indexed_colour_atlas_unchanged(project: Kir
 
 @pytest.mark.godot
 def test_godot_opens_the_scene_and_the_animations_are_the_clips(project: Kiripix) -> None:
-    """Marked: real Godot 4.7 loads the exported scene headlessly. Lighting itself needs a window and is the gate's."""
+    """Marked: real Godot 4.8 loads the exported scene headlessly. Lighting itself needs a window and is the gate's."""
     exportable_character(project)
     project.json("export", HERO)
     game = project.cwd / "game"

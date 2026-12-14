@@ -121,7 +121,7 @@ func _init() -> void:
 
 @pytest.mark.godot
 def test_godot_loads_the_scene_with_no_warnings_and_reads_the_rectangle_back(project: Kiripix) -> None:
-    """Marked: real Godot 4.7 loads the exported scene headlessly and reads each area's rectangle."""
+    """Marked: real Godot 4.8 loads the exported scene headlessly and reads each area's rectangle."""
     exported_areas(project)
     game: Path = project.cwd / "game"
     (game / "probe.gd").write_text(PROBE, "utf-8")

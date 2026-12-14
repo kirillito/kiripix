@@ -1,5 +1,5 @@
 ---
-status: todo
+status: dropped
 milestone: M7
 agent: ui-engineer
 type: ticket
@@ -64,3 +64,7 @@ Built over `choose` and the `npc` Commands; no Python changed, no backend gap fo
 The Owner's eye check can't run yet: the art Project has no Asset of Kind `npc` and no Wearables, so no Asset has a `choose`
 Stage. It needs a base character with Wearables made on it first. The M6 gate's "a dozen NPCs from one base" item has the same
 blocker.
+
+## Closed (2026-12-13)
+
+Dropped by the Owner after [0383](0383-m7-gpt-painted-character-textures-trial.md): NPCs are no longer dressed from a 3D-rendered base with Wearables in Kiripix; they are painted by GPT Image and animated in PixelLab. The screen built here stays; the Owner's eye check won't be made.

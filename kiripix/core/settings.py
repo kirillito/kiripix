@@ -99,7 +99,7 @@ class MaskSet(BaseModel):
 class GodotExport(_Strict):
     project: str | None = None
     root: str = "res://kiripix"
-    version: str = "4.7"
+    version: str = "4.8"
 
 
 class ExportSection(_Strict):

@@ -116,7 +116,7 @@ func _initialize() -> void:
 
 @pytest.mark.godot
 def test_godot_draws_no_box_under_a_light_and_keeps_the_strip_s_pixels(project: Kiripix, tmp_path: Path) -> None:
-    """Marked: real Godot 4.7 (OpenGL, a small window) draws the lit room with the Loop and without it, day and night. On frame 0
+    """Marked: real Godot 4.8 (OpenGL, a small window) draws the lit room with the Loop and without it, day and night. On frame 0
     nothing differs from the room without the Loop; on frame 1 only pixels the strip keeps differ. The strip as Godot imported
     it has the file's alpha and, where opaque, its colours (no premultiply or border fix shows)."""
     loop = lit_room(project)

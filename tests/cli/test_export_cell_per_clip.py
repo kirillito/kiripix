@@ -162,7 +162,7 @@ func _initialize() -> void:
 
 @pytest.mark.godot
 def test_godot_plays_both_clips_with_the_feet_on_the_same_pixel(project: Kiripix) -> None:
-    """Marked: real Godot 4.7 draws the first frame of each clip (OpenGL, a small window: a viewport needs a renderer). The fake
+    """Marked: real Godot 4.8 draws the first frame of each clip (OpenGL, a small window: a viewport needs a renderer). The fake
     Blender's frames are flat cells, so a cell's bottom edge is its feet, 6 px under the pivot in every cell: the bottom edge of what
     is drawn must be the same row for every clip, and each clip's frame as wide as the logical cell."""
     _, _, character = exported(project)
@@ -219,7 +219,7 @@ func _initialize() -> void:
 
 @pytest.mark.godot
 def test_godot_draws_every_trimmed_frame_as_the_untrimmed_one_with_the_feet_on_one_pixel(project: Kiripix, tmp_path: Path) -> None:
-    """Marked: real Godot 4.7 (OpenGL, a small window) draws every frame of the trimmed export; each equals the finished, untrimmed
+    """Marked: real Godot 4.8 (OpenGL, a small window) draws every frame of the trimmed export; each equals the finished, untrimmed
     cell placed with its pivot at the root, so the feet stay on one pixel."""
     folder, character = trimmed(project)
     game = project.cwd / "game"

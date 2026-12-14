@@ -56,7 +56,7 @@ testpaths = ["tests"]
 addopts = "-ra"
 markers = [
     "blender: needs Blender 5.2.x (KIRIPIX_BLENDER or PATH); skipped without it",
-    "godot: needs Godot 4.7.x (KIRIPIX_GODOT or PATH); skipped without it",
+    "godot: needs Godot 4.8.x (KIRIPIX_GODOT or PATH); skipped without it",
 ]
 
 [tool.mypy]

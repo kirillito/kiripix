@@ -96,7 +96,7 @@ def test_an_old_character_json_is_refused_with_a_re_export(project: Kiripix) -> 
 
 @pytest.mark.godot
 def test_godot_one_swap_of_the_skin_row_recolours_only_skin_on_every_character(project: Kiripix) -> None:
-    """Marked: real Godot 4.7, headless, as 0151's test: the probe applies the swap shader's rule for row 0 to each character's
+    """Marked: real Godot 4.8, headless, as 0151's test: the probe applies the swap shader's rule for row 0 to each character's
     atlas, and only skin changes on both."""
     exported(project)
     game = project.cwd / "game"

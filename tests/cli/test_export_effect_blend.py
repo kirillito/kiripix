@@ -155,7 +155,7 @@ func _init() -> void:
 
 @pytest.mark.godot
 def test_godot_loads_the_additive_unshaded_spark_and_the_mix_lit_puff(project: Kiripix) -> None:
-    """Marked: real Godot 4.7 loads both scenes headlessly; the spark's material is additive and unshaded, the puff has none (the
+    """Marked: real Godot 4.8 loads both scenes headlessly; the spark's material is additive and unshaded, the puff has none (the
     engine's own mix and lit)."""
     effect(project, SPARK, "blend=add", "lit=false")
     effect(project, PUFF)

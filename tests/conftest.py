@@ -266,31 +266,31 @@ def find_blender() -> tuple[str | None, str]:
 
 
 def find_godot() -> tuple[str | None, str]:
-    """The Godot 4.7 executable (`KIRIPIX_GODOT`, else PATH) and, when there's none to use, the reason to skip.
+    """The Godot 4.8 executable (`KIRIPIX_GODOT`, else PATH) and, when there's none to use, the reason to skip.
 
-    On PATH it is `godot` or `godot4`, or Godot's own release name (`Godot_v4.7.2-stable_win64_console.exe`), as it
+    On PATH it is `godot` or `godot4`, or Godot's own release name (`Godot_v4.8-stable_win64_console.exe`), as it
     comes out of the download, in a folder on PATH. The console build is preferred: it prints to the test's pipes."""
     import re
     import shutil
 
     found = os.environ.get("KIRIPIX_GODOT") or shutil.which("godot") or shutil.which("godot4") or _godot_by_release_name()
     if not found:
-        return None, "Godot 4.7 not found: set KIRIPIX_GODOT or put godot on PATH"
+        return None, "Godot 4.8 not found: set KIRIPIX_GODOT or put godot on PATH"
     try:
         out = subprocess.run([found, "--version"], capture_output=True, text=True, timeout=60).stdout
     except (OSError, subprocess.SubprocessError) as error:
         return None, f"Godot at {found} could not run: {error}"
-    if not re.match(r"4\.7\.", out):
-        return None, f"Godot at {found} is {out.strip() or 'of unknown version'}, not 4.7.x"
+    if not re.match(r"4\.8\.", out):
+        return None, f"Godot at {found} is {out.strip() or 'of unknown version'}, not 4.8.x"
     return found, ""
 
 
 def _godot_by_release_name() -> str | None:
-    """The newest `Godot_v4.7*` executable in a folder on PATH, the console build first; None when there's none."""
+    """The newest `Godot_v4.8*` executable in a folder on PATH, the console build first; None when there's none."""
     found: list[Path] = []
     for folder in os.environ.get("PATH", "").split(os.pathsep):
         if folder and Path(folder).is_dir():
-            found.extend(p for p in Path(folder).glob("Godot_v4.7*") if p.is_file() and not p.suffix == ".zip")
+            found.extend(p for p in Path(folder).glob("Godot_v4.8*") if p.is_file() and not p.suffix == ".zip")
     if not found:
         return None
     found.sort(key=lambda p: p.name, reverse=True)  # the newest release first
@@ -300,7 +300,7 @@ def _godot_by_release_name() -> str | None:
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     """A test marked `blender` is skipped, with the reason, unless Blender 5.2.x is available; one marked `godot`, unless
-    Godot 4.7.x is."""
+    Godot 4.8.x is."""
     marked = [item for item in items if "blender" in item.keywords]
     if marked:
         found, reason = find_blender()

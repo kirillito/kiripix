@@ -31,7 +31,7 @@ drive it from the terminal, and an AI coding agent can drive it just as well.
 ## Install
 
 Kiripix needs Python 3.12 and [uv](https://docs.astral.sh/uv/). Binaries in a Project (PNG, GLB, FBX) are meant for
-[git LFS](https://git-lfs.com/). Exports target Godot 4.7. Characters and Wearables need [Blender](https://www.blender.org/)
+[git LFS](https://git-lfs.com/). Exports target Godot 4.8. Characters and Wearables need [Blender](https://www.blender.org/)
 5.2 LTS for headless renders; sprites don't (see [docs/versions.md](docs/versions.md)).
 
 ```

@@ -1,5 +1,5 @@
 ---
-status: todo
+status: dropped
 milestone: M7
 agent: ml-engineer
 type: trial
@@ -65,3 +65,7 @@ measures (0332) judge it beside a painted room, if they are ready; otherwise the
 - [x] The Owner's call on Q3 is recorded here first: deferred to M4, then moved to M5 on 2026-11-08 with the Providers, which became M6 on 2026-11-11.
 - [ ] The table and frames above, and the Owner's choice, with the change to spec §8 and §16 decision 4 listed for the main
       session.
+
+## Closed (2026-12-13)
+
+Dropped by the Owner after [0383](0383-m7-gpt-painted-character-textures-trial.md): characters are no longer made from 3D Models (painted base from GPT Image, shrunk, animated in PixelLab), so a Runner that makes a character's Model is not needed. The prop half of the trial (a Prop from image-to-3D) goes with it; it would be a new, props-only ticket if the Owner wants it.

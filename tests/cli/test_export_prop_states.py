@@ -140,7 +140,7 @@ func _init() -> void:
 
 @pytest.mark.godot
 def test_godot_shows_the_second_state_and_its_polygons_give_its_collision(project: Kiripix) -> None:
-    """Marked: real Godot 4.7 opens the scene; the hidden state has no collision until it is shown and enabled."""
+    """Marked: real Godot 4.8 opens the scene; the hidden state has no collision until it is shown and enabled."""
     two_states(project)
     project.json("export", PROP)
     game = project.cwd / "game"

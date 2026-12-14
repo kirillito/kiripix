@@ -1,5 +1,5 @@
 ---
-status: todo
+status: dropped
 milestone: M7
 agent: character-pipeline
 type: ticket
@@ -118,3 +118,7 @@ on the sheet (`0382_compare_annex_bedroom.png`, mc03_female idle s):
 **For the rework:** no pixel on a figure may be a grey or neutral colour that isn't a step of its part's own ramp. A highlight
 is a lighter step of the part's colour. A hue shift keeps the colour's chroma. A sel-out outline stays at least as dark as
 today's fixed outline colour against the background. Each option gets a new sheet before the Owner picks.
+
+## Closed (2026-12-13)
+
+Dropped by the Owner after [0383](0383-m7-gpt-painted-character-textures-trial.md): characters are no longer rendered from 3D Models, so the Owner's comparison sheet and setting choice won't be made. The parameters built here stay in the code, off by default.

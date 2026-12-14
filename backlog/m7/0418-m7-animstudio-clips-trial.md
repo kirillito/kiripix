@@ -1,5 +1,5 @@
 ---
-status: todo
+status: dropped
 milestone: M7
 agent: character-pipeline
 type: trial
@@ -82,3 +82,7 @@ models (HY-Motion 1.0, NVIDIA Kimodo: licences unresolved). Bandai Namco's datas
 - [ ] Step 0's licences recorded; nothing used that isn't clear for a commercial game.
 - [ ] The table, the round-trip figure, the sheet and the recommendation above, with the Owner's go or no-go recorded.
 - [ ] The scratch character removed, and nothing of the trial left under `kiripix/` or `backlog/`.
+
+## Closed (2026-12-13)
+
+Dropped by the Owner after [0383](0383-m7-gpt-painted-character-textures-trial.md): characters are no longer rendered from 3D Models; their animations come from PixelLab, so 3D clips from outside Mixamo are not needed.
