@@ -1,5 +1,5 @@
 ---
-status: todo
+status: done
 milestone: M7
 agent: character-pipeline
 type: trial
@@ -562,3 +562,39 @@ Method change, used from cycle 6 on: pair sheets. Each generated NPC is drawn be
 **Cycle 21, phase 2 (the dense-grid painted-head call).** The Owner approved it; it cost $0.053. One 1024 x 768 sheet gave 40 usable heads: 8 people by 5 views (front, front three-quarter, profile, back three-quarter, back), every cell filled, the camera looking down, natural head shapes and real profiles, each matching its person. The cells forced the heads to 77 to 85 px, so the shrink to a painted-size head is about 8 times; the returned alpha is a haze over the whole background (52 percent of pixels at alpha 1 to 8) and was cleaned by cutting alpha below 40. Composited as before for all 8 people (uniform factor, chin found automatically from the profile with one fallback for a flat cap, rigid paste with the body's bob, 3D skin matched): cut check 0 of 192 walk frames, pasted heads identical in every frame, head height 10.8 and width 9.6 against painted 10.4 and 9.0, distinct face features per head 2.6 against 2.9 painted (cycle 20: 2.0), FLIP to the closest painted head 0.345 against 0.328 for the 3D heads (no gain). Hair, profile shapes and diagonals are better than the 3D heads; front faces are about as readable as the 3D ones, not clearly better. Folder `trials/0383/cycle21/`.
 
 **The Owner, after cycle 21 (2026-12-11):** the painted-head composites are the worst result of the trial: heads out of proportion to necks and bodies, stray pixels not joined to the body, distorted heads (worst in side views) where the head is cut off mid-way and shoulders or another head start. Decision: stop this direction. Faces or heads stamped from generated images do not work. The best state is cycle 18 (3D heads).
+
+## Result (2026-12-13)
+
+**Cycles 22 to 27: the 3D route for the one customisable character.** After the Owner moved the generated NPCs to
+the painted route, the generator was kept only for the main character: two shared bases (male, female) with
+customisable skin, hair colour, haircut, clothes and held items. Six cycles changed many things at once and were
+steered by checks (tone counts, row widths, sameness) that passed while the look got worse: faces stayed unreadable,
+short cuts read as hats, trousers looked dirty, and the replacement MakeHuman bodies were worse than the first bases.
+The Owner stopped the 3D route. The lesson: one or two changes per test, each judged by eye against the best result
+so far, regressions reverted; a passing check is not progress.
+
+**The painted route, approved by the Owner.** The main character is now made the way the painted figures are:
+- **Bases from GPT Image.** One transparent 2048 x 1536 sheet of a bare man and woman in plain underwear, front,
+  side and back. Reference 1 is a pose guide of grey proportion mannequins at x8; reference 2 the approved style
+  sheet. Without the pose guide the first call painted heads too small (6–7 px after the shrink against 9–10).
+- **Shrink.** Glow cut at alpha 230, then the faithful shrink to 40 colours at each view's own scale (man 52 px,
+  woman 50 px, heads 10–11 by 9). The underwear is swapped to a placeholder hue for the shrink so the eyes stay dark,
+  and the sub-pixel shift with a symmetric face is picked by eye.
+- **PixelLab.** A v3 character per base from its three stills, 8 directions, high top-down. Hair and clothes are
+  equipment items (6 generations each, recolours free); walk and run come from PixelLab's 8-frame templates (24
+  generations per base and animation). Putting the items on an animation costs about 19 generations per item:
+  walk 96 + 126, run 118 + 144. A recolour made after that carries the animation frames; one made before carries
+  none. All directions of one animation share its motion settings, so a template's pose can't be changed for one
+  direction: the run's front views keep a foreshortened knee, which the Owner accepted.
+- **A local build script** cleans each item layer (specks under 3 px, off-colour pixels, a 1 px outline where an item
+  sticks out, leftover underwear filled) and maps skin and hair by lightness onto the target project's 4-tone ramps,
+  so an in-engine palette swap gives every skin and hair colour (3 x 3 checked, clean in every direction).
+- **Output:** two bases, four outfits, walk and run in 8 directions, every frame checked at x3 and as a GIF.
+
+**Spend:** GPT Image $0.14 (two calls). PixelLab about 690 generations: 10 for a stopped PixelLab-first try, 3 for
+the bases, 78 for items, 96 for animations, 18 for a run re-roll, 484 for putting the items on walk and run.
+
+**What moves out of Kiripix.** The outputs and the build script stay in the Owner's private art repo; bringing them
+into the target project, and the rest of the character's animations, is that project's work. No Kiripix code
+changed. The trial folders were deleted on 2026-12-13, so the folder paths above no longer exist; the trial Props
+are for the Owner to delete with `kiripix delete`.
